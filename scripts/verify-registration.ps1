@@ -55,8 +55,13 @@ try {
                     throw "Foreign recovery must refuse ($build/$step)"
                 }
                 $env:KEYINK_TEST_TRANSACTION = $owner
-                foreach ($attempt in 1..2) {
-                    & $program $build recover
+                $alternate = if ($build -eq 'debug') { 'release' } else { 'debug' }
+                $wrongBuild = Start-Process -FilePath $program -ArgumentList $alternate, 'recover' -NoNewWindow -Wait -PassThru
+                if ($wrongBuild.ExitCode -ne 74) {
+                    throw "Mismatched DLL recovery must refuse ($build/$step)"
+                }
+                foreach ($attempt in 'recover', 'repeat') {
+                    & $program $build $attempt
                     if ($LASTEXITCODE -ne 0) {
                         throw "Recovery failed ($build/$step/$attempt)"
                     }
@@ -65,7 +70,7 @@ try {
                 if ($LASTEXITCODE -ne 0) {
                     throw "Residual class ($build/$step)"
                 }
-                Write-Output "P03.06D build=$build step=$step interrupted/refused/recovered/repeated/absent OK"
+                Write-Output "P03.06D build=$build step=$step interrupted/foreign-refused/build-refused/recovered/repeated/absent OK"
             }
         }
     } finally {

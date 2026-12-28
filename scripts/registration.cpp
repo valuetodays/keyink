@@ -253,13 +253,15 @@ void verify_shape(const std::wstring& path, DWORD children, DWORD values) {
         "unexpected registration contents");
 }
 
-void recover(const std::wstring& dll) {
+void recover(const std::wstring& dll, bool repeat) {
     const auto prefix = transaction_id(dll);
     Registration state;
     if (absent(HKEY_LOCAL_MACHINE, machine.c_str())) {
+        require(repeat, "missing interrupted installation");
         state.clean_state();
         return;
     }
+    require(!repeat, "recovery left the class registered");
     const auto record = read_string(machine, L"KeyInkTestTransaction");
     if (record.size() != prefix.size() + 1 || record.compare(0, prefix.size(), prefix) != 0) {
         throw ForeignTransaction{};
@@ -658,8 +660,8 @@ void run(const std::string_view build, const std::string_view mode) {
     require(build == "debug" || build == "release", "unknown build");
     const auto file = std::filesystem::path(L"target") / build / L"keyink_tsf.dll";
     const auto dll = std::filesystem::canonical(file).wstring();
-    if (mode == "recover") {
-        recover(dll);
+    if (mode == "recover" || mode == "repeat") {
+        recover(dll, mode == "repeat");
         return;
     }
     if (!mode.empty()) {
