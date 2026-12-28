@@ -288,7 +288,14 @@ mod tests {
         let mut bad = good.clone();
         bad[0] ^= 1;
         assert!(Index::open(bad).is_none());
-        for (at, byte) in [(32, 0), (36, 255), (40, b'z'), (44, 255), (52, 7), (56, 255)] {
+        for (at, byte) in [
+            (32, 0),
+            (36, 255),
+            (40, b'z'),
+            (44, 255),
+            (52, 7),
+            (56, 255),
+        ] {
             let mut bytes = good.clone();
             bytes[at] = byte;
             assert!(Index::open(seal(&bytes[32..])).is_none());
