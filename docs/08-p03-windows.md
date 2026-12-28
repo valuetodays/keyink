@@ -44,3 +44,11 @@ cargo run --locked --release -p keyink-windows --example bridge_replay -- "/path
 crates/keyink-tsf 生成 keyink_tsf.dll，CLSID 为 `3b9a748e-539a-48be-81aa-2d5ee707f520`。沿用 P00 已验证的 COM ABI，独立编译，不链接探针，不导出探针入口。尚无注册入口或安装脚本。宿主在所属 STA 调用，IUnknown 统一标识。对象及服务器锁共同阻止卸载。Activate 查询按键管理器并订阅，失败释放临时引用。Deactivate 退订失败时保留管理器和对象供重试，成功后释放。不持有模块锁调用外部接口。
 
 Windows x64 运行 bash scripts/verify.sh，原探针测试后分别加载 Debug 和 Release 各三次，检查工厂、接口标识、锁、激活失败、重复激活、四种按键透传、退订失败及重试、重新激活和卸载。使用真实 DLL 与合成管理器，未注册正式组件。现阶段所有按键透传，不读文档。后续 B2 验证真实上下文、焦点和访问权限，再接入 Driver 与原生编辑会话。
+
+[PR #29](https://github.com/valuetodays/keyink/pull/29) [PR CI #79](https://github.com/valuetodays/keyink/actions/runs/52239712227) 和 [Main CI #80](https://github.com/valuetodays/keyink/actions/runs/52239938138) 两端各 92/92，合成校验 6/6。Windows 正式 DLL 每轮 Debug、Release 各三次。main 6ee8e4f8b56d28dd68456dc1ae4feff495083cc4。
+
+## P03.04B2a 文档身份与拒绝条件
+
+仅在前台且订阅稳定时沿 ITfKeystrokeMgr 的 COM 身份查询 ITfThreadMgr，取 GetFocus、GetTop，以 IUnknown 身份核对回调上下文。未能查询、上下文不匹配或重入时透传。通过 [GetStatus](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcontext-getstatus) 检查只读与加载状态，再核对当前视图 HWND 与线程焦点。标准 Edit 控件的密码与只读样式作为额外拒绝条件。没有密码样式不能证明允许输入。所有分支暂时透传，不存文档、窗口句柄和输入内容。COM 临时引用在本次 STA 调用内释放。
+
+Windows 两种构建逐轮注入模拟线程、文档和上下文，检查无顶层文档、身份不一致、失焦、只读、加载、状态失败和视图失败。密码样式是分类函数测试。未在真实宿主识别密码框。后续 B2b 需验证输入范围和可编辑条件、处理权限切换及编辑时重新核对，再启用输入。
