@@ -92,6 +92,11 @@ unsafe fn locate(ctx: This, cookie: u32, range: This) -> Option<Layout> {
     Some(Layout { rect, dpi, window })
 }
 
+pub(super) fn focused_window() -> usize {
+    // SAFETY: GetFocus reads only the calling thread's input queue.
+    unsafe { GetFocus() as usize }
+}
+
 fn classify(edit: bool, style: u32) -> Access {
     if !edit || style == 0 {
         return Access::Unknown;
@@ -157,6 +162,7 @@ pub(super) unsafe fn inspect(
     let mut window = ptr::null_mut();
     if unsafe { get_window(view.0, &mut window) } != S_OK
         || window.is_null()
+        || window as usize != keys.window.get()
         || window != unsafe { GetFocus() }
     {
         return None;

@@ -464,7 +464,7 @@ public static class ProbeCheck {
         return bounds;
     }
 
-    private static void Replay(Manager manager, byte[] snapshot, bool extended) {
+    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
@@ -733,7 +733,23 @@ public static class ProbeCheck {
                     DestroyWindow(other);
                 }
             }
-            Console.WriteLine("P03.06A password/readonly/second Edit isolation OK");
+            Press(65);
+            Press(50);
+            Press(65);
+            Panel(ctx, true);
+            restart();
+            Check(manager.Current == sink, "same processor reactivated");
+            Panel(ctx, false);
+            ctx.CompleteWrite();
+            Check(ctx.Writes == 42, "stale callback after restart");
+            PassKey(32);
+            ctx.QueueWrite = false;
+            Press(65);
+            Press(50);
+            Check(ctx.Writes == 43 && GetWindowTextW(primary, longText, 80) == 49
+                && longText.ToString() == ordered + new string('乙', 34), "fresh write after restart");
+            Panel(ctx, false);
+            Console.WriteLine("P03.06A password/readonly/second Edit/restart/recovery OK");
             Console.WriteLine("P03.05C ordered burst/blur/recheck/refusal/capacity OK");
             Console.WriteLine("P03.05B layout/retry/page/blur/reentry/hide OK");
             Console.WriteLine("P03.04B3 queue/refuse/focus/scope/context/drop/duplicate/new-key/number/readback OK");
@@ -791,14 +807,18 @@ public static class ProbeCheck {
                         && eaten == 0, "unknown context consumed");
                 }
                 CheckAccess(test);
-                Replay(test, snapshot, extended);
+                Replay(test, snapshot, extended, () => {
+                    Check(stop(obj) == 0 && test.Current == IntPtr.Zero && unload() == 1, "stop pending");
+                    Check(start(obj, manager, client) == 0, "restart with pending request");
+                });
                 test.FailOnce = true;
                 Check(stop(obj) < 0 && test.Current != IntPtr.Zero && unload() == 1, "retain on failure");
             }
             Check(start(obj, manager, client) == unchecked((int)0x8000FFFF), "double activate");
             Check(stop(obj) == 0 && stop(obj) == 1, "deactivate twice");
             Check(start(obj, manager, client) == 0 && stop(obj) == 0, "reactivate");
-            Check(test.Count == 2 && test.Current == IntPtr.Zero, "pairing");
+            int expected = clsid == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520") && snapshot == null ? 3 : 2;
+            Check(test.Count == expected && test.Current == IntPtr.Zero, "pairing");
             Check(Release(obj) == 0 && unload() == 0, "processor cleanup");
         } finally {
             Marshal.Release(manager);
