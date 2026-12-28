@@ -440,3 +440,5 @@ Windows x64 MSVC、PowerShell 7，运行 bash scripts/verify.sh。Debug、Releas
 | 未支持的标点或无候选时按标点 | 宿主取得按键，撤销过期组合，不合成候选，不重放 |
 
 依据 [OnTestKeyDown](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeyeventsink-ontestkeydown) 和 [OnTestKeyUp](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeyeventsink-ontestkeyup) 记录修饰键序列，语言变化只在匹配的实际释放入口执行。[ToUnicodeEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-tounicodeex) 使用标志 4，限主键盘数字及 OEM 标点键。测试通过 [SetKeyboardState](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setkeyboardstate) 设置当前测试线程的合成状态，结束时还原。无需全局钩子。未确定独立半角标点切换键、小数点特例和按应用记忆偏好，不增加新快捷键。
+
+[CI #159](https://github.com/valuetodays/keyink/actions/runs/52286916443) Windows 首次回放在透传键的按下断言失败。预判拒绝无候选标点会清除旧组合，若宿主仍发来按下回调，不能重新按空闲标点接管。对标点只接受同一上下文已预判接管且布局结果一致的按下事件。异步候选后紧跟标点沿用有界顺序队列，避免覆盖尚未完成的写入。

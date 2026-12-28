@@ -489,11 +489,11 @@ public static class ProbeCheck {
             }
             Check(SetKeyboardState(keys), "set keyboard");
         }
-        void Pass(uint vk) {
+        void Pass(uint vk, string scenario) {
             Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int a) == 0 && a == 0,
-                "shortcut test");
+                "pass prediction " + scenario);
             Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int b) == 0 && b == 0,
-                "shortcut down");
+                "pass down " + scenario);
         }
         void Begin(uint vk = 16) {
             State(16, vk == 161 ? 161 : 160);
@@ -520,7 +520,7 @@ public static class ProbeCheck {
             if (consume) {
                 press(vk);
             } else {
-                Pass(vk);
+                Pass(vk, "punctuation");
             }
             if (shifted) {
                 End(false);
@@ -536,20 +536,20 @@ public static class ProbeCheck {
             End(true);
             End(false);
             Panel(ctx, false);
-            Pass(65);
+            Pass(65, "english");
             Mark(',', false);
             Begin(161);
             End(true, 161);
             foreach (int key in new int[] {17, 18, 91, 92, 20}) {
                 press(65);
                 State(key);
-                Pass(67);
+                Pass(67, "modifier " + key);
                 State();
                 Panel(ctx, false);
-                Pass(32);
+                Pass(32, "space after chord");
             }
             Begin();
-            Pass(65);
+            Pass(65, "shift chord");
             End(false);
             Begin(160);
             Begin(161);
@@ -574,6 +574,15 @@ public static class ProbeCheck {
             Check(ctx.Writes == 9 && ctx.Written == expected
                 && GetWindowTextW(ctx.Window, readback, 32) == expected.Length
                 && readback.ToString() == expected, "punctuation readback");
+            ctx.QueueWrite = true;
+            press(65);
+            press(50);
+            Mark(',', true);
+            Mark('!', true);
+            Check(ctx.Writes == 9 && ctx.Retained != IntPtr.Zero, "queued marks");
+            ctx.CompleteWrite();
+            Check(ctx.Writes == 12 && ctx.Written == expected + "乙，！", "queued order");
+            ctx.QueueWrite = false;
             Console.WriteLine("P03.08AB shift/chords/focus/eight-marks/page/no-match OK");
         } finally {
             Check(SetKeyboardState(saved), "restore keyboard");

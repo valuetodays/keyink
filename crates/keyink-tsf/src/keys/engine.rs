@@ -14,6 +14,7 @@ pub(super) type Batch = std::cell::Cell<Vec<keyink_windows::edits::Edit<Data>>>;
 
 pub(super) struct Engine {
     tap: keyboard::Tap,
+    predicted_mark: Option<(usize, char)>,
     driver: Driver<Data>,
     popup: Option<crate::popup::Popup>,
     retry: Option<usize>,
@@ -32,6 +33,7 @@ impl Engine {
     pub(super) fn from_data(data: Arc<Data>) -> Option<Self> {
         Some(Self {
             tap: keyboard::Tap::default(),
+            predicted_mark: None,
             driver: Self::driver(&data)?,
             data,
             popup: None,
@@ -67,6 +69,7 @@ impl Engine {
 
     pub(super) fn reset(&mut self) {
         self.tap.interrupt();
+        self.predicted_mark = None;
         self.popup = None;
         self.retry = None;
         self.pending = Weak::new();
@@ -145,6 +148,7 @@ impl Engine {
             self.reset();
             return false;
         }
+        let prediction = self.predicted_mark.take();
         let pending = self.pending.upgrade();
         if stroke.shift() {
             if pending.is_some() {
@@ -167,6 +171,15 @@ impl Engine {
         let test = matches!(stroke.phase, Phase::Test);
         let vk = stroke.vk;
         let key = stroke.key();
+        // A declined test can cancel an unmatched prefix. Never reinterpret
+        // its down callback as a new idle punctuation event.
+        let mark = match key {
+            Key::Mark(c) => Some((vk, c)),
+            _ => None,
+        };
+        if !test && mark != prediction {
+            return false;
+        }
         if matches!(key, Key::Shortcut) {
             self.reset();
             return false;
@@ -182,14 +195,16 @@ impl Engine {
                 return true;
             }
             // At capacity leave all admitted words intact and pass excess input.
-            if letter && self.held.len() >= 31 {
+            let continuation = letter || mark.is_some();
+            if continuation && self.held.len() >= 31 {
                 return false;
             }
-            if !letter {
+            if !continuation {
                 self.reset();
                 return vk == 0x1b;
             }
             if test {
+                self.predicted_mark = mark;
                 return true;
             }
             if !self.advance() {
@@ -205,6 +220,7 @@ impl Engine {
             return false;
         }
         if test {
+            self.predicted_mark = mark;
             return true;
         }
         match self.driver.press(focus, key) {
