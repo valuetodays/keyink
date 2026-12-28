@@ -4,6 +4,14 @@ pub(super) use scope::{insert, select};
 
 use super::*;
 use keyink_windows::Access;
+use keyink_windows::panel::Rect;
+
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    pub(super) rect: Rect,
+    pub(super) dpi: u32,
+    window: *mut c_void,
+}
 
 type Get = unsafe extern "system" fn(This, Output) -> i32;
 
@@ -31,7 +39,9 @@ struct ContextApi {
 
 #[repr(C)]
 struct ViewApi {
-    before_window: [*const c_void; 6],
+    before_extent: [*const c_void; 4],
+    extent: unsafe extern "system" fn(This, u32, This, &mut Rect, &mut i32) -> i32,
+    screen: *const c_void,
     window: Get,
 }
 
@@ -44,6 +54,7 @@ struct Status {
 
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn GetDpiForWindow(window: *mut c_void) -> u32;
     fn GetFocus() -> *mut c_void;
     fn GetClassNameW(window: *mut c_void, name: *mut u16, size: i32) -> i32;
     fn GetWindowLongW(window: *mut c_void, index: i32) -> i32;
@@ -57,6 +68,28 @@ unsafe fn child(source: This, get: Get) -> Option<Owned> {
         return None;
     }
     Some(Owned(value.cast()))
+}
+
+// SAFETY: only inside a synchronous read session on the owning STA.
+// The selection and edit cookie never escape the callback.
+unsafe fn locate(ctx: This, cookie: u32, range: This) -> Option<Layout> {
+    let get = unsafe { (*table::<ContextApi>(ctx)).get_view };
+    let view = unsafe { child(ctx, get) }?;
+    let api = unsafe { &*table::<ViewApi>(view.0) };
+    let mut rect = Rect::default();
+    let mut clipped = 0;
+    let mut window = ptr::null_mut();
+    if unsafe { (api.extent)(view.0, cookie, range, &mut rect, &mut clipped) } != S_OK
+        || clipped != 0
+        || rect.top >= rect.bottom
+        || unsafe { (api.window)(view.0, &mut window) } != S_OK
+        || window.is_null()
+        || window != unsafe { GetFocus() }
+    {
+        return None;
+    }
+    let dpi = unsafe { GetDpiForWindow(window) };
+    Some(Layout { rect, dpi, window })
 }
 
 fn classify(edit: bool, style: u32) -> Access {
@@ -82,6 +115,7 @@ pub(super) unsafe fn inspect(
     context: This,
     client: u32,
     cookie: Option<u32>,
+    mut layout: Option<&mut Option<Layout>>,
 ) -> Option<Access> {
     let epoch = keys.epoch.load(Ordering::Acquire);
     let thread = unsafe { Owned::get(manager, &THREAD) }.ok()?;
@@ -109,8 +143,8 @@ pub(super) unsafe fn inspect(
         return None;
     }
     let access = match cookie {
-        Some(ec) => unsafe { scope::read(context, ec) }?,
-        None => unsafe { scope::check(context, client) },
+        Some(ec) => unsafe { scope::read(context, ec, None) }?,
+        None => unsafe { scope::check(context, client, layout.as_deref_mut()) },
     };
     if keys.epoch.load(Ordering::Acquire) != epoch {
         return None;
@@ -125,6 +159,9 @@ pub(super) unsafe fn inspect(
         || window.is_null()
         || window != unsafe { GetFocus() }
     {
+        return None;
+    }
+    if layout.is_some_and(|value| value.is_some_and(|pos| pos.window != window)) {
         return None;
     }
     let mut name = [0u16; 32];

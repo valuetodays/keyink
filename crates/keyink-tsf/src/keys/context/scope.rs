@@ -80,7 +80,11 @@ fn classify(values: &[i32]) -> Access {
 
 // SAFETY: TSF supplies a live context and a read cookie valid only here.
 // Successful COM outputs transfer one reference. Read the property only.
-pub(super) unsafe fn read(ctx: This, cookie: u32) -> Option<Access> {
+pub(super) unsafe fn read(
+    ctx: This,
+    cookie: u32,
+    layout: Option<&std::cell::Cell<Option<Layout>>>,
+) -> Option<Access> {
     let api = unsafe { &*table::<Context>(ctx) };
     let mut selection = Selection {
         range: ptr::null_mut(),
@@ -126,6 +130,11 @@ pub(super) unsafe fn read(ctx: This, cookie: u32) -> Option<Access> {
         result = classify(unsafe { std::slice::from_raw_parts(data, count as usize) });
     }
     unsafe { CoTaskMemFree(data.cast()) };
+    if result == Access::Editable {
+        if let Some(output) = layout {
+            output.set(unsafe { locate(ctx, cookie, range.0) });
+        }
+    }
     Some(result)
 }
 
@@ -144,6 +153,8 @@ struct Request {
     write: AtomicPtr<Write>,
     selection: std::cell::Cell<Option<SelectionEdit>>,
     queued: AtomicBool,
+    measure: bool,
+    layout: std::cell::Cell<Option<Layout>>,
 }
 
 static API: EditApi = EditApi {
@@ -217,7 +228,8 @@ unsafe extern "system" fn run(this: This, cookie: u32) -> i32 {
         request.result.store(result, Ordering::Release);
         return S_OK;
     }
-    let access = unsafe { read(ctx, cookie) };
+    let output = request.measure.then_some(&request.layout);
+    let access = unsafe { read(ctx, cookie, output) };
     let code = match access {
         Some(Access::Editable) => 1,
         Some(Access::Sensitive) => 2,
@@ -229,7 +241,12 @@ unsafe extern "system" fn run(this: This, cookie: u32) -> i32 {
 
 // SAFETY: same STA. TF_ES_SYNC | TF_ES_READ borrows ctx through this call.
 // Detach before returning even if the host retains an extra callback reference.
-unsafe fn invoke(ctx: This, client: u32, write: *mut Write) -> u32 {
+unsafe fn invoke(
+    ctx: This,
+    client: u32,
+    write: *mut Write,
+    layout: Option<&mut Option<Layout>>,
+) -> u32 {
     let mut flags = 3;
     if !write.is_null() {
         flags = 7;
@@ -241,6 +258,8 @@ unsafe fn invoke(ctx: This, client: u32, write: *mut Write) -> u32 {
         result: AtomicU32::new(0),
         write: AtomicPtr::new(write),
         selection: std::cell::Cell::new(None),
+        measure: layout.is_some(),
+        layout: std::cell::Cell::new(None),
         queued: AtomicBool::new(false),
     });
     {
@@ -255,6 +274,9 @@ unsafe fn invoke(ctx: This, client: u32, write: *mut Write) -> u32 {
     request.context.store(ptr::null_mut(), Ordering::Release);
     request.write.store(ptr::null_mut(), Ordering::Release);
     let result = request.result.load(Ordering::Acquire);
+    if let Some(output) = layout {
+        *output = request.layout.take();
+    }
     unsafe { free(raw.cast()) };
     // A completed insert must not be retried even on inconsistent outer status.
     if result == 3 || result == 4 || (hr == S_OK && session == S_OK) {
@@ -263,8 +285,8 @@ unsafe fn invoke(ctx: This, client: u32, write: *mut Write) -> u32 {
     0
 }
 
-pub(super) unsafe fn check(ctx: This, client: u32) -> Access {
-    match unsafe { invoke(ctx, client, ptr::null_mut()) } {
+pub(super) unsafe fn check(ctx: This, client: u32, layout: Option<&mut Option<Layout>>) -> Access {
+    match unsafe { invoke(ctx, client, ptr::null_mut(), layout) } {
         1 => Access::Editable,
         2 => Access::Sensitive,
         _ => Access::Unknown,
@@ -302,7 +324,7 @@ unsafe fn apply(ctx: This, cookie: u32, write: &Write) -> u32 {
     if manager.is_null() || keys.epoch.load(Ordering::Acquire) != write.epoch {
         return 0;
     }
-    let access = unsafe { inspect(keys, manager, ctx, 0, Some(cookie)) };
+    let access = unsafe { inspect(keys, manager, ctx, 0, Some(cookie), None) };
     if access != Some(Access::Editable) || keys.epoch.load(Ordering::Acquire) != write.epoch {
         return 0;
     }
@@ -328,7 +350,7 @@ pub(in crate::keys) unsafe fn insert(
         units: units.as_ptr(),
         len,
     };
-    match unsafe { invoke(ctx, client, &mut payload) } {
+    match unsafe { invoke(ctx, client, &mut payload, None) } {
         3 => Some(true),
         4 => Some(false),
         _ => None,
@@ -408,6 +430,8 @@ pub(in crate::keys) unsafe fn select(
         result: AtomicU32::new(0),
         write: AtomicPtr::new(ptr::null_mut()),
         selection: std::cell::Cell::new(Some(payload)),
+        measure: false,
+        layout: std::cell::Cell::new(None),
         queued: AtomicBool::new(false),
     }));
     {

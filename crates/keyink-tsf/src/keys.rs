@@ -38,7 +38,7 @@ pub(super) static TABLE: SinkTable = SinkTable {
     test_down: predict,
     test_up: pass,
     down: inspect,
-    up: pass,
+    up: release_key,
     preserved,
 };
 
@@ -181,14 +181,24 @@ unsafe extern "system" fn focus(sink: This, foreground: i32) -> i32 {
 // SAFETY: TSF borrows both interfaces for this callback. Guard reentry
 // without holding a mutex during host calls. No input or HWND is retained.
 unsafe extern "system" fn predict(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
-    unsafe { route(s, c, k, e, true) }
+    unsafe { route(s, c, k, e, Phase::Test) }
 }
 
 unsafe extern "system" fn inspect(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
-    unsafe { route(s, c, k, e, false) }
+    unsafe { route(s, c, k, e, Phase::Down) }
 }
 
-unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, test: bool) -> i32 {
+unsafe extern "system" fn release_key(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
+    unsafe { route(s, c, k, e, Phase::Up) }
+}
+
+enum Phase {
+    Test,
+    Down,
+    Up,
+}
+
+unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, phase: Phase) -> i32 {
     let hr = unsafe { pass(s, ctx, 0, 0, e) };
     if hr != S_OK {
         return hr;
@@ -210,13 +220,24 @@ unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, test: bool) -> i32 {
     let epoch = keys.epoch.load(Ordering::Acquire);
     let action = std::panic::AssertUnwindSafe(|| {
         let mut engine = keys.engine.take();
-        let access = unsafe { context::inspect(keys, manager, ctx, client, None) };
+        let release = matches!(phase, Phase::Up);
+        let test = matches!(phase, Phase::Test);
+        let access = if release {
+            None
+        } else {
+            unsafe { context::inspect(keys, manager, ctx, client, None, None) }
+        };
         let mut consumed = false;
         if let Some(input) = &mut engine {
-            if access == Some(keyink_windows::Access::Editable)
+            if release {
+                unsafe { input.present(keys, ctx, client, vk, true) };
+            } else if access == Some(keyink_windows::Access::Editable)
                 && epoch == keys.epoch.load(Ordering::Acquire)
             {
                 consumed = unsafe { input.dispatch(owner(s), ctx, client, vk, test) };
+                if !test && consumed && epoch == keys.epoch.load(Ordering::Acquire) {
+                    unsafe { input.present(keys, ctx, client, vk, false) };
+                }
             } else {
                 input.reset();
             }
