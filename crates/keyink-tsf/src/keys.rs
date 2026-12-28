@@ -94,11 +94,14 @@ pub(super) struct Keys {
     changing: AtomicBool,
     inspecting: AtomicBool,
     epoch: AtomicU32,
+    // Equality token only. Never dereference or send messages to a saved HWND.
+    window: std::cell::Cell<usize>,
     engine: std::cell::Cell<Option<engine::Engine>>,
 }
 
 impl Keys {
     fn invalidate(&self) {
+        self.window.set(0);
         self.epoch.fetch_add(1, Ordering::AcqRel);
         if let Some(mut engine) = self.engine.take() {
             engine.reset();
@@ -179,7 +182,7 @@ unsafe extern "system" fn focus(sink: This, foreground: i32) -> i32 {
 }
 
 // SAFETY: TSF borrows both interfaces for this callback. Guard reentry
-// without holding a mutex during host calls. No input or HWND is retained.
+// without holding a mutex during host calls. Keep only an opaque focus token.
 unsafe extern "system" fn predict(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
     unsafe { route(s, c, k, e, Phase::Test) }
 }
@@ -217,8 +220,13 @@ unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, phase: Phase) -> i32
         return S_OK;
     }
     let client = unsafe { (*owner(s)).client.load(Ordering::Acquire) };
-    let epoch = keys.epoch.load(Ordering::Acquire);
     let action = std::panic::AssertUnwindSafe(|| {
+        let window = context::focused_window();
+        if keys.window.get() != window {
+            keys.invalidate();
+            keys.window.set(window);
+        }
+        let epoch = keys.epoch.load(Ordering::Acquire);
         let mut engine = keys.engine.take();
         let release = matches!(phase, Phase::Up);
         let test = matches!(phase, Phase::Test);

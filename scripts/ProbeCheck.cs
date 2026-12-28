@@ -464,7 +464,7 @@ public static class ProbeCheck {
         return bounds;
     }
 
-    private static void Replay(Manager manager, byte[] snapshot, bool extended) {
+    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
@@ -696,6 +696,60 @@ public static class ProbeCheck {
             var longText = new System.Text.StringBuilder(80);
             Check(ctx.Writes == 42 && GetWindowTextW(ctx.Window, longText, 80) == 48
                 && longText.ToString() == ordered + new string('乙', 33), "preserve admitted words");
+            IntPtr primary = ctx.Window;
+            void Switch(IntPtr target) {
+                ctx.Window = target;
+                SetFocus(target);
+                Check(target != IntPtr.Zero && GetFocus() == target, "control focus");
+            }
+            void PassKey(uint vk) {
+                Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int predicted) == 0 && predicted == 0,
+                    "protected prediction");
+                Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int actual) == 0 && actual == 0,
+                    "protected input");
+                Panel(ctx, false);
+            }
+            foreach (uint style in new uint[] { 0x400000a0, 0x40000880, 0x40000080 }) {
+                IntPtr other = CreateWindowExW(0, "Edit", "", style, 0, 0, 640, 40,
+                    parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                try {
+                    Press(65);
+                    Press(50);
+                    Switch(other);
+                    ctx.CompleteWrite();
+                    Check(ctx.Writes == 42 && GetWindowTextW(other, contents, 16) == 0,
+                        "late write crossed control boundary");
+                    if (style != 0x40000080) {
+                        PassKey(65);
+                    }
+                    Switch(primary);
+                    Press(65);
+                    Panel(ctx, true);
+                    Switch(other);
+                    PassKey(32);
+                    Check(ctx.Retained == IntPtr.Zero, "no inherited composition");
+                } finally {
+                    Switch(primary);
+                    DestroyWindow(other);
+                }
+            }
+            Press(65);
+            Press(50);
+            Press(65);
+            Panel(ctx, true);
+            restart();
+            Check(manager.Current == sink, "same processor reactivated");
+            Panel(ctx, false);
+            ctx.CompleteWrite();
+            Check(ctx.Writes == 42, "stale callback after restart");
+            PassKey(32);
+            ctx.QueueWrite = false;
+            Press(65);
+            Press(50);
+            Check(ctx.Writes == 43 && GetWindowTextW(primary, longText, 80) == 49
+                && longText.ToString() == ordered + new string('乙', 34), "fresh write after restart");
+            Panel(ctx, false);
+            Console.WriteLine("P03.06A password/readonly/second Edit/restart/recovery OK");
             Console.WriteLine("P03.05C ordered burst/blur/recheck/refusal/capacity OK");
             Console.WriteLine("P03.05B layout/retry/page/blur/reentry/hide OK");
             Console.WriteLine("P03.04B3 queue/refuse/focus/scope/context/drop/duplicate/new-key/number/readback OK");
@@ -753,14 +807,18 @@ public static class ProbeCheck {
                         && eaten == 0, "unknown context consumed");
                 }
                 CheckAccess(test);
-                Replay(test, snapshot, extended);
+                Replay(test, snapshot, extended, () => {
+                    Check(stop(obj) == 0 && test.Current == IntPtr.Zero && unload() == 1, "stop pending");
+                    Check(start(obj, manager, client) == 0, "restart with pending request");
+                });
                 test.FailOnce = true;
                 Check(stop(obj) < 0 && test.Current != IntPtr.Zero && unload() == 1, "retain on failure");
             }
             Check(start(obj, manager, client) == unchecked((int)0x8000FFFF), "double activate");
             Check(stop(obj) == 0 && stop(obj) == 1, "deactivate twice");
             Check(start(obj, manager, client) == 0 && stop(obj) == 0, "reactivate");
-            Check(test.Count == 2 && test.Current == IntPtr.Zero, "pairing");
+            int expected = clsid == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520") && snapshot == null ? 3 : 2;
+            Check(test.Count == expected && test.Current == IntPtr.Zero, "pairing");
             Check(Release(obj) == 0 && unload() == 0, "processor cleanup");
         } finally {
             Marshal.Release(manager);

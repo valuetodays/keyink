@@ -144,3 +144,13 @@ Windows 合成回放通过正式 DLL 按键入口输入 A，模拟缺布局后�
 连续可见的候选页沿用同一 HWND。先完成新位图渲染，再用 [STM_SETIMAGE](https://learn.microsoft.com/en-us/windows/win32/controls/stm-setimage) 替换旧图，分别释放原始位图与控件可能创建的独立副本。继续用非激活方式调整尺寸和位置。失焦、不可见、布局失败和上屏仍销毁窗口，不跨组合缓存输入内容。
 
 Windows 合成回放在正式 DLL 中打开五项首页，移动光标切到一项尾页，再往返 20 组。检查 41 次翻页保持首次 HWND、窗口高度匹配各页和编辑焦点不变。仍逐页绘制新位图，未测量耗时、资源峰值与肉眼闪烁。
+
+[PR #38](https://github.com/valuetodays/keyink/pull/38) 合并至 `916738264f77c05aa1464f5d1f8ec4daf1797067`。[Main CI #110](https://github.com/valuetodays/keyink/actions/runs/52258217850) Windows 98/98、Ubuntu 95/95，各合成 6/6。六轮各 41 次翻页复用 HWND。
+
+## P03.06A 同一文档中的编辑框隔离和处理器重新激活
+
+[回归 CI #111](https://github.com/valuetodays/keyink/actions/runs/52259413757) 在旧实现完成 98 项 Windows 测试后，新增隐藏控件回放触发跨控件延迟写入断言。模拟同一 TSF 上下文切换实际 Edit，省略失焦通知。原检查只确认当前视图匹配当前焦点，无法识别已经换框。
+
+使用 [GetFocus](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getfocus) 取得线程焦点，保存仅供比较的句柄值。按键入口发现变化就使旧代次失效并清理组合、候选和待写入请求。读写复核要求视图、当前焦点和记录的控件一致。不会通过保存的句柄发送消息。句柄复用及无事件的离开后返回仍需宿主通知配合。
+
+在 scripts/test-probe.ps1 中用合成词库回放 A、2 排队后，分别切至密码、只读和另一普通 Edit，交付原回调，要求写入次数不变、新框为空。组合中切换再按空格也不得继承候选。另在同时存在旧票据和可见新组合时停用再激活处理器，检查旧回调无效、窗口销毁、下一次选词只写入一次。正式 DLL 和真实控件，TSF 文档由测试宿主模拟。未验证进程重启、系统注册恢复或桌面应用。
