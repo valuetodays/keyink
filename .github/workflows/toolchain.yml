@@ -37,33 +37,3 @@ jobs:
         env:
           KEYINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./scripts/verify-registration.ps1
-      - name: Checkout pre-change DLL source
-        if: github.event_name == 'pull_request' && matrix.os == 'windows-2022'
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          ref: d852d7ede0243ff61ced81b62c05bc355847ed11
-          path: baseline
-      - name: One-time pinned public table replay
-        if: github.event_name == 'pull_request' && matrix.os == 'windows-2022'
-        shell: bash
-        env:
-          KEYINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: |
-          set -euo pipefail
-          dir="$(mktemp -d)"
-          trap 'rm -rf -- "$dir"' EXIT
-          curl -fsS --retry 2 --max-time 45 --max-filesize 4000000 'https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml' -o "$dir/wubi"
-          bash scripts/verify-dictionary.sh "$dir/wubi"
-          cargo build --manifest-path baseline/Cargo.toml --target-dir baseline/target --locked --release -p keyink-tsf
-          cargo run --locked --release -p keyink-dict --bin keyink-pack -- "$dir/wubi" "$dir/snap"
-          cp target/release/keyink_tsf.dll "$dir/new.dll"
-          cp baseline/target/release/keyink_tsf.dll "$dir/old.dll"
-          ! cmp -s "$dir/new.dll" "$dir/old.dll" || exit 1
-          for version in old new new old; do
-            echo "TRIAL version=$version"
-            cp "$dir/$version.dll" target/release/keyink_tsf.dll
-            pwsh -STA -NoProfile -NonInteractive -File scripts/measure-trial.ps1 -Snapshot "$dir/snap/keyink-base.snapshot" -Samples 10
-          done
-          cp "$dir/new.dll" target/release/keyink_tsf.dll
-          bash scripts/verify-dictionary.sh "$dir/wubi"
