@@ -406,3 +406,19 @@ v1 按需组的加载中位数降低 78.8%，私有提交增量中位数降低 7
 三轮各 4 个进程共 16 个实例的私有提交增量合计分别从 95988、95660、95584 KiB 降到 24084、24220、24488 KiB。单进程四实例增量中位数下降 74.5%。首实例成本仍在。测试使用模拟多实例，未统计真实应用创建处理器的数量。暂不引入进程间共享。未验证长期并发首次查询或高频文件更新。
 
 常规合成测试在原有实例存活时依次启用同长度新表、破坏活动表摘要、移除基础表。预期四个实例分别使用原基础、有效新表、回退基础和不可用透传，最后仅保留首实例再回放。并用 8 线程屏障校验同一视图、最后引用释放、等长替换和坏表隔离。
+
+[PR #51](https://github.com/valuetodays/keyink/pull/51) 合并至 `8b671c6022bac0bca44248660f3bf617c47d0c7e`。[Main CI #156](https://github.com/valuetodays/keyink/actions/runs/52283154038) Windows 112/112、Ubuntu 102/102，多宿主和注册清理通过。
+
+## P03.07J 后台加载期间停用、释放与异常退出
+
+Windows x64 MSVC、PowerShell 7，运行 bash scripts/verify.sh。Debug、Release 各使用独立构建的 keyink_test_gate DLL 和合成快照。只在后台回调已安排 [FreeLibraryWhenCallbackReturns](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-freelibrarywhencallbackreturns) 并进入等待、处理器状态仍为未完成时开始测试。每个场景使用全新的 STA 子进程、模拟 TSF 管理器和真实隐藏 Edit。正式 DLL 必须没有测试入口。
+
+| 场景 | 验收条件 |
+| --- | --- |
+| 加载中停用，完成后激活 | 停用期间不恢复旧订阅，换管理器后一次选词只写一次 |
+| 快速切换 | 交替两个管理器停用和激活 100 次，订阅平衡，只有一次后台加载和一次发布 |
+| 停用后显式绑定 | 显式词库优先，旧后台结果完成后不覆盖 |
+| 先释放处理器及宿主 DLL 引用 | COM 对象归零，后台引用仍保活模块。用 [GetModuleHandleExW](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-getmodulehandleexw) 重新取得计数引用才调用放行入口，释放后等模块实际消失，同一进程重新加载并验证输入 |
+| 加载中宿主被终止 | 父进程只在收到等待检查点后强制终止自己创建的子进程，验证非零退出。随后新进程从同一路径重新加载和选词 |
+
+回放使用 QVLF 加空格。合成自动表首选“键墨”，显式表首选“急转”。强制退出不要求进程内清理回调执行，恢复验证单独记录。未模拟任意磁盘读中断或应用崩溃转储，不涉及实机安装。可整体回退测试和文档。

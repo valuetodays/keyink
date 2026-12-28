@@ -75,6 +75,15 @@ unsafe extern "system" fn load(instance: Handle, arg: Handle) {
 
 // Only compiled by the isolated first-key replay. Never wait on the STA.
 #[cfg(keyink_test_gate)]
+static STARTED: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(keyink_test_gate)]
+#[unsafe(no_mangle)]
+pub extern "system" fn KeyInkTestStarted() -> u32 {
+    STARTED.load(Ordering::Acquire)
+}
+
+#[cfg(keyink_test_gate)]
 static PUBLISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(keyink_test_gate)]
@@ -87,6 +96,7 @@ fn discover(module: Handle) -> Option<Arc<Data>> {
     #[cfg(keyink_test_gate)]
     {
         let start = std::time::Instant::now();
+        STARTED.fetch_add(1, Ordering::Release);
         while !PUBLISH.load(Ordering::Acquire) {
             if start.elapsed() >= std::time::Duration::from_secs(15) {
                 return None;

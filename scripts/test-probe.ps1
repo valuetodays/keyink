@@ -117,6 +117,7 @@ try {
             $gated = Join-Path $target $profile
             Write-TestSnapshot (Join-Path $gated 'keyink-base.snapshot') "keyink-v1`nqvlf`t键墨`nvlf`t尾`n"
             [ProbeCheck]::RunFirstKey((Join-Path $gated 'keyink_tsf.dll'), $service)
+            & (Join-Path $PSScriptRoot 'test-loader-lifetime.ps1') -Dll (Join-Path $gated 'keyink_tsf.dll') -Build $profile
             Write-Output "P03.07E profile=$profile pending/boundary/suffix/complete OK"
             Write-Output "P03.07A profile=$profile missing/base/active/digest-fallback/malformed/oversize OK"
         }
