@@ -1,35 +1,228 @@
-//! Windows-only ABI probe. No registered class, text service, or mutable state.
+//! In-process Windows COM ABI experiment. No registration or input handling.
 #![cfg(windows)]
 
 use std::ffi::c_void;
+use std::ptr;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 const S_OK: i32 = 0;
+const S_FALSE: i32 = 1;
 const E_POINTER: i32 = 0x8000_4003_u32 as i32;
+const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
+const E_UNEXPECTED: i32 = 0x8000_ffff_u32 as i32;
+const CLASS_E_NOAGGREGATION: i32 = 0x8004_0110_u32 as i32;
 const CLASS_E_CLASSNOTAVAILABLE: i32 = 0x8004_0111_u32 as i32;
 
-// SAFETY: This isolated DLL owns the export and holds no objects or server locks.
-#[unsafe(no_mangle)]
-pub extern "system" fn DllCanUnloadNow() -> i32 {
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Guid(u32, u16, u16, [u8; 8]);
+
+const COM_SUFFIX: [u8; 8] = [0xc0, 0, 0, 0, 0, 0, 0, 0x46];
+const UNKNOWN: Guid = Guid(0, 0, 0, COM_SUFFIX);
+const FACTORY: Guid = Guid(1, 0, 0, COM_SUFFIX);
+const PROBE_SUFFIX: [u8; 8] = [0x8a, 0xa5, 0xf8, 0xbe, 0x0f, 0xa8, 0xd6, 0x41];
+const PROBE: Guid = Guid(0xa8c9_f20e, 0x680b, 0x4ab8, PROBE_SUFFIX);
+
+type Output = *mut *mut c_void;
+type This = *mut Object;
+type Query = unsafe extern "system" fn(This, *const Guid, Output) -> i32;
+type Count = unsafe extern "system" fn(This) -> u32;
+type Create = unsafe extern "system" fn(This, *mut c_void, *const Guid, Output) -> i32;
+
+#[repr(C)]
+struct UnknownTable {
+    query: Query,
+    add_ref: Count,
+    release: Count,
+}
+
+#[repr(C)]
+struct FactoryTable {
+    base: UnknownTable,
+    create: Create,
+    lock: extern "system" fn(This, i32) -> i32,
+}
+
+const BASE: UnknownTable = UnknownTable {
+    query,
+    add_ref,
+    release,
+};
+static INSTANCE_TABLE: UnknownTable = BASE;
+static FACTORY_TABLE: FactoryTable = FactoryTable {
+    base: BASE,
+    create,
+    lock,
+};
+
+// The factory table starts with the same three slots as IUnknown. Only this
+// first pointer is visible to COM. The owning Box lives until the final Release.
+#[repr(C)]
+struct Object {
+    table: *const UnknownTable,
+    refs: AtomicU32,
+}
+
+#[derive(Default)]
+struct State {
+    objects: usize,
+    locks: usize,
+}
+
+// Observe locks and live objects in a single snapshot. Never call foreign code
+// or allocate an object while holding the module mutex.
+static STATE: Mutex<State> = Mutex::new(State {
+    objects: 0,
+    locks: 0,
+});
+
+fn state() -> MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+// SAFETY: caller provides writable output and readable GUIDs for this call only.
+unsafe fn prepare(iid: *const Guid, out: Output) -> Result<Guid, i32> {
+    if out.is_null() {
+        return Err(E_POINTER);
+    }
+    // SAFETY: a valid output slot is required by the ABI.
+    unsafe { out.write(ptr::null_mut()) };
+    // SAFETY: no GUID reference escapes this call.
+    unsafe { iid.as_ref() }.copied().ok_or(E_POINTER)
+}
+
+fn allocate(table: *const UnknownTable) -> *mut c_void {
+    let object = Box::new(Object {
+        table,
+        refs: AtomicU32::new(1),
+    });
+    state().objects += 1;
+    Box::into_raw(object).cast()
+}
+
+// All vtable calls require the caller to own a live interface reference.
+// The static table and atomic count are the only fields used across threads.
+unsafe extern "system" fn query(this: This, iid: *const Guid, out: Output) -> i32 {
+    // SAFETY: caller supplies COM parameters valid for this invocation.
+    let iid = match unsafe { prepare(iid, out) } {
+        Ok(id) => id,
+        Err(hr) => return hr,
+    };
+    // SAFETY: the caller holds a live reference.
+    let factory = ptr::eq(unsafe { (*this).table }, &FACTORY_TABLE.base);
+    if iid != UNKNOWN && !(factory && iid == FACTORY) {
+        return E_NOINTERFACE;
+    }
+    // SAFETY: both interfaces share the same identity. Transfer one reference.
+    unsafe {
+        add_ref(this);
+        out.write(this.cast());
+    }
     S_OK
 }
 
-/// Reject all class requests until the class factory exists.
+unsafe extern "system" fn add_ref(this: This) -> u32 {
+    // SAFETY: the caller keeps its own reference throughout the increment.
+    let refs = unsafe { &(*this).refs };
+    // Saturate permanently on overflow rather than wrapping to zero.
+    let old = refs.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+    old.unwrap_or(u32::MAX).saturating_add(1)
+}
+
+unsafe extern "system" fn release(this: This) -> u32 {
+    // SAFETY: caller transfers one owned reference. Do not read this after decrement.
+    let refs = unsafe { &(*this).refs };
+    let old = refs.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| match n {
+        u32::MAX | 0 => None,
+        _ => Some(n - 1),
+    });
+    match old {
+        Ok(1) => {
+            // SAFETY: exactly one transition to zero reclaims the original Box.
+            unsafe { drop(Box::from_raw(this)) };
+            state().objects -= 1;
+            0
+        }
+        Ok(n) => n - 1,
+        Err(n) => n,
+    }
+}
+
+unsafe extern "system" fn create(
+    _this: This,
+    outer: *mut c_void,
+    iid: *const Guid,
+    out: Output,
+) -> i32 {
+    // SAFETY: factory caller supplies valid ABI slots.
+    let iid = match unsafe { prepare(iid, out) } {
+        Ok(id) => id,
+        Err(hr) => return hr,
+    };
+    if !outer.is_null() {
+        return CLASS_E_NOAGGREGATION;
+    }
+    if iid != UNKNOWN {
+        return E_NOINTERFACE;
+    }
+    // SAFETY: prepare checked the caller's output slot.
+    unsafe { out.write(allocate(&INSTANCE_TABLE)) };
+    S_OK
+}
+
+extern "system" fn lock(_this: This, acquire: i32) -> i32 {
+    let mut module = state();
+    let next = if acquire != 0 {
+        module.locks.checked_add(1)
+    } else {
+        module.locks.checked_sub(1)
+    };
+    let Some(count) = next else {
+        return E_UNEXPECTED;
+    };
+    module.locks = count;
+    S_OK
+}
+
+// SAFETY: this DLL owns the standard COM export.
+#[unsafe(no_mangle)]
+pub extern "system" fn DllCanUnloadNow() -> i32 {
+    let module = state();
+    if module.objects == 0 && module.locks == 0 {
+        S_OK
+    } else {
+        S_FALSE
+    }
+}
+
+/// Return the isolated probe's class factory with one owned reference.
 ///
 /// # Safety
-/// A non-null output must be aligned and writable for one pointer during this call.
-/// No input GUID is dereferenced. Nothing survives the calling thread's return.
+/// Non-null GUIDs must be readable and aligned. Non-null output must be an
+/// aligned, writable, non-overlapping pointer slot for the duration of the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllGetClassObject(
-    _class: *const c_void,
-    _interface: *const c_void,
-    output: *mut *mut c_void,
+    class: *const Guid,
+    iid: *const Guid,
+    out: Output,
 ) -> i32 {
-    if output.is_null() {
+    // SAFETY: GUID and output validity are required by the caller contract.
+    let iid = match unsafe { prepare(iid, out) } {
+        Ok(id) => id,
+        Err(hr) => return hr,
+    };
+    // SAFETY: read the caller's class identifier only during this call.
+    let Some(class) = (unsafe { class.as_ref() }) else {
         return E_POINTER;
+    };
+    if *class != PROBE {
+        return CLASS_E_CLASSNOTAVAILABLE;
     }
-    // SAFETY: The caller supplies a writable out parameter, checked above for null.
-    unsafe {
-        output.write(std::ptr::null_mut());
+    if iid != UNKNOWN && iid != FACTORY {
+        return E_NOINTERFACE;
     }
-    CLASS_E_CLASSNOTAVAILABLE
+    // SAFETY: prepare validated the output slot. The factory owns a static vtable.
+    unsafe { out.write(allocate(ptr::addr_of!(FACTORY_TABLE).cast())) };
+    S_OK
 }

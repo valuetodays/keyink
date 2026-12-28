@@ -34,10 +34,24 @@ bash scripts/verify.sh
 
 ## P00.02A · Windows DLL 加载实验
 
-目标是先验证宿主能按 Windows ABI 加载独立 Rust DLL 并调用两个入口。仅使用自有构建产物，无注册、无安装、无按键监听。实验不实现类工厂，绝不能安装为输入法。参考微软 [DllGetClassObject](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) 和 [DllCanUnloadNow](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow)。
+目标是先验证宿主能按 Windows ABI 加载独立 Rust DLL 并调用两个入口。仅使用自有构建产物，无注册、无安装、无按键监听。P00.02A 当时未实现类工厂，绝不能安装为输入法。参考微软 [DllGetClassObject](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) 和 [DllCanUnloadNow](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow)。
 
 Windows x64 MSVC 使用 Git Bash、PowerShell 7 和本机链接工具，执行 `bash scripts/verify.sh`。该脚本在 Windows 运行整个 workspace，然后用独立 pwsh 进程对生成的 debug DLL 进行三轮加载。每轮解析两个导出、检查空闲可卸载、未知 CLSID 返回 CLASS_E_CLASSNOTAVAILABLE 且清空输出、空输出地址返回 E_POINTER、再次检查空闲并释放模块引用。任一断言失败均使 CI 失败。释放调用不能证明其他宿主的对象生命周期正确。
 
 Ubuntu 继续 fmt 全仓，Clippy、构建、测试将 --workspace 替换为 --package keyink-core。Windows 探针不计入 Ubuntu 结果。回退只需撤销本批变更，无系统配置待清理。
 
-后续分步验证真实类工厂、文本服务激活与停用，再提供隔离账户注册及清理脚本。P00.02 的注册切换、失败恢复和实机验收仍待完成。
+[PR #3](https://github.com/valuetodays/keyink/pull/3) head e7d16af07862242acd386e1e8a1997a38decb4bb。2026-12-28 核查 [PR CI #3](https://github.com/valuetodays/keyink/actions/runs/52211934759) 受测 3bb3e2baa6c69e5cd0dbf1374cb30093856262db 及 [Main CI #4](https://github.com/valuetodays/keyink/actions/runs/52212024107) 受测 20778b11183a2b21dd78f1d1c926f216b5afc21d。每轮两端均 2/2，零失败和忽略。Windows DLL 每轮 3/3，验证脚本 Windows/Ubuntu 耗时依次为 17/9 秒、20/8 秒。
+
+## P00.02B · COM 类工厂和生命周期
+
+实验 CLSID 为 `{A8C9F20E-680B-4AB8-8AA5-F8BE0FA8D641}`，尚未注册。仅在独立测试进程直接调用 DLL。参考 [CreateInstance](https://learn.microsoft.com/en-us/windows/win32/api/unknwn/nf-unknwn-iclassfactory-createinstance)、[LockServer](https://learn.microsoft.com/en-us/windows/win32/api/unknwn/nf-unknwn-iclassfactory-lockserver) 和 [QueryInterface](https://learn.microsoft.com/en-us/windows/win32/api/unknwn/nf-unknwn-iunknown-queryinterface%28refiid_void%29)。
+
+工厂提供 IClassFactory 与 IUnknown，实例仅提供 IUnknown。使用 C 布局、system 调用约定、静态虚表。每次成功创建或查询授予一个引用，调用者配对 Release。调用期间必须持有有效引用。每个对象独立原子计数，归零释放一次，溢出时永久保留以避免回绕。全局互斥量同步活动对象和服务器锁，只有两者均为零才返回 S_OK。持锁区无外部调用。未验证并发压力、跨 apartment 封送或系统宿主。
+
+执行同一验证脚本，Windows 通过 scripts/ProbeCheck.cs 从真实 DLL 虚表调用接口。每轮覆盖：
+
+- A 阶段导出及失败回归、未知接口清空输出、拒绝聚合。
+- 工厂接口身份和引用配对、两个独立实例、工厂先释放、最后一个实例释放前后卸载判定。
+- 两次加锁、跨工厂释放、最后一个锁与最后一个工厂分别阻止卸载。多余解锁返回 E_UNEXPECTED 且不改变状态。
+
+通过条件为三个循环全部成功，退出码 0 且核心回归通过。PR 与 main 分别验收。撤销本 PR 可退回 P00.02A。P00.02C 才实现文本服务激活与停用，注册、桌面输入和实机均未验收。
