@@ -13,14 +13,22 @@ printf 'start=%s\n' "$(date -u +%FT%TZ)"
 cd "$(dirname "$0")/.."
 rustc -Vv
 cargo -V
+actual_host="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
 if [[ -n "${EXPECTED_HOST:-}" ]]; then
-    actual_host="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
     if [[ "$actual_host" != "$EXPECTED_HOST" ]]; then
         printf 'Expected host %s, got %s\n' "$EXPECTED_HOST" "$actual_host" >&2
         exit 1
     fi
 fi
+scope=(--package keyink-core)
+if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
+    scope=(--workspace)
+    export CARGO_TARGET_DIR="target"
+fi
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo build --workspace --locked
-cargo test --workspace --locked
+cargo clippy "${scope[@]}" --all-targets --locked -- -D warnings
+cargo build "${scope[@]}" --locked
+cargo test "${scope[@]}" --locked
+if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
+    pwsh -NoProfile -NonInteractive -File scripts/test-probe.ps1
+fi

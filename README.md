@@ -4,7 +4,7 @@ KeyInk (键墨输入法) — A lightweight, extensible, open-source Wubi input m
 
 键墨是面向 Windows 的开源五笔输入法项目。首期规划支持纯五笔 86 和独立扩展词库，后续考虑五笔拼音混输与 Linux 适配。
 
-当前处于 P00 工程验证阶段，尚无可安装版本。安装 rustup 和本机链接工具后，可通过 Git Bash 或 Bash 运行 `bash scripts/verify.sh`。
+当前处于 P00 工程验证阶段，尚无可安装版本。安装 rustup 和本机链接工具后（Windows x64 MSVC 还需 PowerShell 7），可通过 Git Bash 或 Bash 运行 `bash scripts/verify.sh`。
 
 - [产品规划](docs/01-product-plan.md)
 - [技术架构设计](docs/02-architecture.md)

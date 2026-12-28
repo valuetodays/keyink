@@ -25,4 +25,19 @@ bash scripts/verify.sh
 
 ## 验收记录
 
-P00.01 待核对 PR 最新提交和合并后的独立 main push。后续以运行链接、实际 SHA、job 和日志归档。P00.02 才引入 Windows 隔离探针。
+2026-12-28 · P00.01 工程通过。[PR #2](https://github.com/valuetodays/keyink/pull/2) head 8221fb02560d55b9190f7959c06b901c04469c7b。两次运行均核对各 job 日志，rustc 1.85.1，两项测试在每端均为 2/2，零失败、忽略及过滤。下表为验证脚本耗时，含工具链准备，非输入法性能。
+
+| 运行 | 受测 SHA | Windows | Ubuntu |
+| --- | --- | --- | --- |
+| [PR CI #1](https://github.com/valuetodays/keyink/actions/runs/52211615404) | bf357e98fc9d78dcf550eaab2fdae0dc95b624e2 | 16 s | 8 s |
+| [Main CI #2](https://github.com/valuetodays/keyink/actions/runs/52211712607) | f296a35d23b78be67cc7ae42fa535cad9a6c8942 | 15 s | 8 s |
+
+## P00.02A · Windows DLL 加载实验
+
+目标是先验证宿主能按 Windows ABI 加载独立 Rust DLL 并调用两个入口。仅使用自有构建产物，无注册、无安装、无按键监听。实验不实现类工厂，绝不能安装为输入法。参考微软 [DllGetClassObject](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) 和 [DllCanUnloadNow](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow)。
+
+Windows x64 MSVC 使用 Git Bash、PowerShell 7 和本机链接工具，执行 `bash scripts/verify.sh`。该脚本在 Windows 运行整个 workspace，然后用独立 pwsh 进程对生成的 debug DLL 进行三轮加载。每轮解析两个导出、检查空闲可卸载、未知 CLSID 返回 CLASS_E_CLASSNOTAVAILABLE 且清空输出、空输出地址返回 E_POINTER、再次检查空闲并释放模块引用。任一断言失败均使 CI 失败。释放调用不能证明其他宿主的对象生命周期正确。
+
+Ubuntu 继续 fmt 全仓，Clippy、构建、测试将 --workspace 替换为 --package keyink-core。Windows 探针不计入 Ubuntu 结果。回退只需撤销本批变更，无系统配置待清理。
+
+后续分步验证真实类工厂、文本服务激活与停用，再提供隔离账户注册及清理脚本。P00.02 的注册切换、失败恢复和实机验收仍待完成。
