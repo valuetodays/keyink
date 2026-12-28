@@ -99,3 +99,17 @@ Schema 包含中文说明、枚举、页大小范围和默认值。运行时不�
 使用系统标准控件、对话框单位与系统 DPI 感知，避免为九个选项引入常驻服务或额外 GUI 依赖。参见 [对话框模板](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-dlgtemplate) 和 [键盘消息处理](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-isdialogmessagew)。跨屏移动缩放与布局待实机验证。
 
 Windows CI 在 debug 和 release 创建隐藏窗口，使用临时目录。缺文件打开应显示默认、不写盘。逐页更改九项后保存并重新打开，逐项检查。恢复默认后取消应保持原值，再恢复并保存应得到默认值。外部修改与损坏文件均不得被覆盖。实机另验 100%/150% 缩放、焦点、Esc、保存后重启目标应用和实际输入。可移除独立窗口，保留原 CLI 和配置文件。
+
+## P04.03C 设置搜索与文件操作
+
+[PR #58](https://github.com/valuetodays/keyink/pull/58) 合并至 `80b4f1b3a9703a08190218b77ba4051aa9a62eae`。[Main CI #175](https://github.com/valuetodays/keyink/actions/runs/52310136365) Windows 122 次、Ubuntu 110 次测试通过。包含隐藏设置窗口在两种构建下的回放。
+
+- 按中文、菜单名或点分键名筛选。英文忽略大小写，空格分隔的条件同时生效。试用 `candidate.pageSize` 或 `@modified 候选窗`。清空搜索返回分类。
+- “已修改”筛选当前草稿中偏离默认值的选项。行内“未保存”表示相对打开时有改动，优先于“已修改”。重置只作用于当前行，全部重置跨分类。保存之前均可取消。
+- “打开 JSON”使用系统记事本打开已保存的文件。首次使用需先保存。若在外部改变了生效值，请取消后重开窗口。
+- “导入”校验整份 v1 或 v2 文件，替换全部草稿，缺省项补默认值。若有未保存内容，可先导出。文件不合法则保留原草稿。只有点击保存才应用。
+- “导出”将当前草稿写成完整 v2 JSON，要求选择新文件。重复导出不覆盖已有文件。请选择独立备份路径。
+
+### 工程验收
+
+Windows 下运行 `cargo test --locked -p keyink-preferences`，release 另加 `--release`。临时目录回放旧版导入、中文和英文键搜索、多条件筛选、无匹配、单项恢复、错误文件、重复导出、再次导入保存。文件选择使用 [Windows 通用对话框](https://learn.microsoft.com/windows/win32/api/commdlg/ns-commdlg-openfilenamew)，设置 OFN_NOCHANGEDIR，避免改变进程工作目录。真实选择窗口、记事本联动、键盘焦点与多屏缩放待实机验收。

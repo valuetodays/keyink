@@ -63,3 +63,52 @@ fn dialog_round_trip_cancel_reset_and_conflict() {
     assert_eq!(fs::read(&path).unwrap(), b"broken");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn search_reset_and_transfer_preserve_unsaved_changes() {
+    let dir = std::env::temp_dir().join(format!("keyink-transfer-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let old = dir.join("旧版.json");
+    let backup = dir.join("备份.json");
+    let mut ui = Editor::open(&path).unwrap();
+    fs::write(&old, br#"{"version":1,"page_size":7,"shift_toggle":false}"#).unwrap();
+    ui.import(&old).unwrap();
+    assert_eq!(ui.read().unwrap().page_size, 7);
+    assert!(!ui.read().unwrap().shift_toggle);
+    assert!(!path.exists());
+    for (query, expected) in [
+        ("每页", vec![SIZE]),
+        ("CANDIDATE.pageSize", vec![SIZE]),
+        ("@modified", vec![SHIFT, SIZE]),
+        ("@modified 候选窗", vec![SIZE]),
+        ("missing", vec![]),
+    ] {
+        ui.dialog.text(SEARCH, query);
+        ui.command(SEARCH).unwrap();
+        assert_eq!(ui.hits, expected);
+    }
+    ui.dialog.text(SEARCH, "pageSize");
+    ui.command(SEARCH).unwrap();
+    assert!(ui.dialog.click(ONE + SIZE));
+    ui.command(ONE + SIZE).unwrap();
+    let draft = ui.read().unwrap();
+    assert_eq!(draft.page_size, 5);
+    assert!(!draft.shift_toggle);
+    ui.command(CLEAR).unwrap();
+    assert!(ui.hits.is_empty());
+    ui.export(&backup).unwrap();
+    assert_eq!(Settings::read(&backup).unwrap(), draft);
+    assert!(ui.export(&path).is_err());
+    assert!(!path.exists());
+    fs::write(&old, b"broken").unwrap();
+    assert!(ui.import(&old).is_err());
+    assert_eq!(ui.read().unwrap(), draft);
+    ui.command(RESET).unwrap();
+    assert!(ui.export(&backup).is_err());
+    assert_eq!(Settings::read(&backup).unwrap(), draft);
+    ui.import(&backup).unwrap();
+    ui.command(SAVE).unwrap();
+    assert_eq!(Settings::read(&path).unwrap(), draft);
+    fs::remove_dir_all(dir).unwrap();
+}

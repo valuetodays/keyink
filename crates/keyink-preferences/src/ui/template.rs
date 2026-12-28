@@ -14,7 +14,7 @@ fn string(words: &mut Vec<u16>, value: &str) {
 
 pub(super) fn build() -> Vec<u32> {
     // WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER | DS_SETFONT
-    let mut words = vec![0x840, 0x80c8, 0, 0, 0, 0, 0, 372, 216, 0, 0];
+    let mut words = vec![0x840, 0x80c8, 0, 0, 0, 0, 0, 450, 269, 0, 0];
     string(&mut words, "键墨输入法 · 设置");
     words.push(10);
     string(&mut words, "Microsoft YaHei UI");
@@ -30,57 +30,33 @@ pub(super) fn build() -> Vec<u32> {
         string(&mut words, text);
         words.push(0);
     };
-    add(10, LABEL, 0, [12, 11, 70, 14], "键墨  /  设置");
-    add(MENU, 0x83, TAB | 0x800101, [12, 31, 73, 116], "");
-    add(TITLE, LABEL, 0, [100, 11, 250, 15], "");
-    add(
-        UNIQUE,
-        BUTTON,
-        CHECK,
-        [100, 33, 258, 15],
-        "四码唯一候选自动上屏",
-    );
-    add(
-        REMEMBER,
-        BUTTON,
-        CHECK,
-        [100, 57, 258, 15],
-        "按应用记忆中英文状态",
-    );
-    add(103, LABEL, 0, [100, 84, 69, 14], "第五码");
-    add(FIFTH, 0x85, COMBO, [171, 81, 180, 86], "");
-    add(
-        CHINESE,
-        BUTTON,
-        CHECK,
-        [100, 33, 258, 15],
-        "中文模式默认使用中文标点",
-    );
-    add(DOT, BUTTON, CHECK, [100, 57, 258, 15], "数字后保留半角点号");
-    add(
-        SHIFT,
-        BUTTON,
-        CHECK,
-        [100, 33, 258, 15],
-        "单按 Shift 切换中英文",
-    );
-    add(
-        PERIOD,
-        BUTTON,
-        CHECK,
-        [100, 57, 258, 15],
-        "Ctrl + 句点切换中英文标点",
-    );
-    add(402, LABEL, 0, [100, 36, 69, 14], "每页候选数");
-    add(SIZE, 0x85, COMBO, [171, 33, 110, 146], "");
-    add(403, LABEL, 0, [100, 62, 69, 14], "排列方向");
-    add(DIRECTION, 0x85, COMBO, [171, 59, 110, 60], "");
-    add(HINT, LABEL, 0, [100, 113, 253, 36], "");
-    add(11, LABEL, 0x10, [12, 153, 348, 1], "");
-    add(STATUS, LABEL, 0, [12, 161, 348, 16], "");
-    add(RESET, BUTTON, TAB, [12, 183, 83, 22], "恢复默认值");
-    add(CANCEL, BUTTON, TAB, [219, 183, 65, 22], "取消");
-    add(SAVE, BUTTON, TAB | 1, [293, 183, 67, 22], "保存");
+    add(10, LABEL, 0, [12, 13, 88, 14], "搜索设置");
+    add(SEARCH, 0x81, TAB | 0x800080, [108, 10, 215, 18], "");
+    add(CLEAR, BUTTON, TAB, [327, 9, 42, 20], "清空");
+    add(MODIFIED, BUTTON, TAB, [374, 9, 64, 20], "已修改");
+    add(MENU, 0x83, TAB | 0xa00101, [12, 39, 91, 151], "");
+    add(TITLE, LABEL, 0, [116, 40, 320, 15], "");
+    for &(id, name, _) in OPTIONS {
+        let y = row(id);
+        match id {
+            SIZE | DIRECTION | FIFTH => {
+                add(id + LABEL_OFFSET, LABEL, 0, [116, y + 3, 62, 14], name);
+                add(id, 0x85, COMBO, [181, y, 142, 145], "");
+            }
+            _ => add(id, BUTTON, CHECK, [116, y, 209, 17], name),
+        }
+        add(id + MARK, LABEL, 0, [328, y + 3, 55, 15], "");
+        add(id + ONE, BUTTON, TAB, [388, y, 50, 18], "重置");
+    }
+    add(HINT, LABEL, 0, [116, 148, 320, 38], "");
+    add(11, LABEL, 0x10, [12, 194, 426, 1], "");
+    add(STATUS, LABEL, 0, [12, 201, 426, 22], "");
+    add(OPEN, BUTTON, TAB, [12, 231, 71, 22], "打开 JSON");
+    add(IMPORT, BUTTON, TAB, [88, 231, 51, 22], "导入…");
+    add(EXPORT, BUTTON, TAB, [144, 231, 51, 22], "导出…");
+    add(RESET, BUTTON, TAB, [200, 231, 83, 22], "全部重置");
+    add(CANCEL, BUTTON, TAB, [306, 231, 62, 22], "取消");
+    add(SAVE, BUTTON, TAB | 1, [376, 231, 62, 22], "保存");
     words.push(0);
     words
         .chunks_exact(2)
