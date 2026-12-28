@@ -1,8 +1,11 @@
 //! STA only. The owner is pinned by the advised sink until unsubscription.
+mod context;
+
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicPtr};
 
 pub(super) const SINK: Guid = Guid(0xaa80_e7f5, 0x2021, 0x11d2, TSF_SUFFIX);
+const THREAD: Guid = Guid(0xaa80_e801, 0x2021, 0x11d2, TSF_SUFFIX);
 const MANAGER: Guid = Guid(0xaa80_e7f0, 0x2021, 0x11d2, TSF_SUFFIX);
 #[repr(C)]
 struct ManagerTable {
@@ -31,9 +34,9 @@ pub(super) static TABLE: SinkTable = SinkTable {
         release: sink_release,
     },
     focus,
-    test_down: pass,
+    test_down: inspect,
     test_up: pass,
-    down: pass,
+    down: inspect,
     up: pass,
     preserved,
 };
@@ -88,6 +91,7 @@ pub(super) struct Keys {
     manager: AtomicPtr<Object>,
     focused: AtomicBool,
     changing: AtomicBool,
+    inspecting: AtomicBool,
 }
 
 // Called with the processor and manager borrowed for this STA invocation.
@@ -145,6 +149,28 @@ pub(super) unsafe fn stop(this: This) -> i32 {
 unsafe extern "system" fn focus(sink: This, foreground: i32) -> i32 {
     let keys = unsafe { &(*owner(sink)).keys };
     keys.focused.store(foreground != 0, Ordering::Release);
+    S_OK
+}
+
+// SAFETY: TSF borrows both interfaces for this callback. Guard reentry
+// without holding a mutex during host calls. No input or HWND is retained.
+unsafe extern "system" fn inspect(s: This, ctx: This, _: usize, _: isize, e: *mut i32) -> i32 {
+    let hr = unsafe { pass(s, ctx, 0, 0, e) };
+    if hr != S_OK || ctx.is_null() {
+        return hr;
+    }
+    let keys = unsafe { &(*owner(s)).keys };
+    let manager = keys.manager.load(Ordering::Acquire);
+    if manager.is_null()
+        || !keys.focused.load(Ordering::Acquire)
+        || keys.changing.load(Ordering::Acquire)
+        || keys.inspecting.swap(true, Ordering::AcqRel)
+    {
+        return S_OK;
+    }
+    // No positive access decision yet. Always pass through.
+    let _ = unsafe { context::inspect(manager, ctx) };
+    keys.inspecting.store(false, Ordering::Release);
     S_OK
 }
 

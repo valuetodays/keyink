@@ -103,8 +103,82 @@ public static class ProbeCheck {
         [PreserveSig] int Unadvise(uint client);
     }
 
+    // Prefixes of the SDK vtables. Unused slots must never be invoked.
+    [ComVisible(true), Guid("AA80E801-2021-11D2-93E0-0060B067B86E")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface ThreadApi {
+        [PreserveSig] int T1();
+        [PreserveSig] int T2();
+        [PreserveSig] int T3();
+        [PreserveSig] int T4();
+        [PreserveSig] int GetFocus(out IntPtr doc);
+    }
+
+    [ComVisible(true), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface DocumentApi {
+        [PreserveSig] int D1();
+        [PreserveSig] int D2();
+        [PreserveSig] int D3();
+        [PreserveSig] int GetTop(out IntPtr context);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct StatusPair { public uint Dynamic, Fixed; }
+
+    [ComVisible(true), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface ContextApi {
+        [PreserveSig] int C1();
+        [PreserveSig] int C2();
+        [PreserveSig] int C3();
+        [PreserveSig] int C4();
+        [PreserveSig] int C5();
+        [PreserveSig] int C6();
+        [PreserveSig] int GetActiveView(out IntPtr view);
+        [PreserveSig] int C8();
+        [PreserveSig] int GetStatus(out StatusPair flags);
+    }
+
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-    public sealed class Manager : KeyManager {
+    public sealed class Context : ContextApi {
+        public int StatusCalls, ViewCalls, Result;
+        public long Flags;
+        public int C1() => -1;
+        public int C2() => -1;
+        public int C3() => -1;
+        public int C4() => -1;
+        public int C5() => -1;
+        public int C6() => -1;
+        public int C8() => -1;
+        public int GetActiveView(out IntPtr view) {
+            ViewCalls++;
+            view = IntPtr.Zero;
+            return -1;
+        }
+        public int GetStatus(out StatusPair flags) {
+            StatusCalls++;
+            flags = new StatusPair { Dynamic = (uint)Flags };
+            return Result;
+        }
+    }
+
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    public sealed class Manager : KeyManager, ThreadApi, DocumentApi {
+        public Context Top;
+        public int T1() => -1;
+        public int T2() => -1;
+        public int T3() => -1;
+        public int T4() => -1;
+        public int D1() => -1;
+        public int D2() => -1;
+        public int D3() => -1;
+        public int GetFocus(out IntPtr doc) {
+            doc = Marshal.GetComInterfaceForObject(this, typeof(DocumentApi));
+            return 0;
+        }
+        public int GetTop(out IntPtr context) {
+            context = Top == null ? IntPtr.Zero : Marshal.GetComInterfaceForObject(Top, typeof(ContextApi));
+            return 0;
+        }
         public IntPtr Current;
         public uint Owner;
         public int Count;
@@ -135,6 +209,44 @@ public static class ProbeCheck {
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int KeyCall(IntPtr self, IntPtr context, UIntPtr key, IntPtr flags, out int eaten);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int FocusCall(IntPtr self, int foreground);
+
+    private static void CheckAccess(Manager manager) {
+        var ctx = new Context();
+        var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
+        var sink = manager.Current;
+        var key = Slot<KeyCall>(sink, 6);
+        var focus = Slot<FocusCall>(sink, 3);
+        void Pass() {
+            Check(key(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int eaten) == 0 && eaten == 0, "access pass");
+        }
+        try {
+            Pass();
+            manager.Top = new Context();
+            Pass();
+            manager.Top = ctx;
+            Check(focus(sink, 0) == 0, "focus lost");
+            Pass();
+            Check(ctx.StatusCalls == 0, "inactive context queried");
+            Check(focus(sink, 1) == 0, "focus gained");
+            ctx.Flags = 1;
+            Pass();
+            ctx.Flags = 2;
+            Pass();
+            ctx.Flags = 0;
+            ctx.Result = -1;
+            Pass();
+            Check(ctx.StatusCalls == 3 && ctx.ViewCalls == 0, "status gate");
+            ctx.Result = 0;
+            Pass();
+            Check(ctx.StatusCalls == 4 && ctx.ViewCalls == 1, "view gate");
+        } finally {
+            manager.Top = null;
+            Marshal.Release(ptr);
+        }
+    }
 
     private static void ExerciseProcessor(GetClass get, CanUnload unload, Guid clsid) {
         Guid factoryId = new Guid("00000001-0000-0000-C000-000000000046");
@@ -169,6 +281,7 @@ public static class ProbeCheck {
                     Check(key(test.Current, IntPtr.Zero, (UIntPtr)65, IntPtr.Zero, out int eaten) == 0
                         && eaten == 0, "unknown context consumed");
                 }
+                CheckAccess(test);
                 test.FailOnce = true;
                 Check(stop(obj) < 0 && test.Current != IntPtr.Zero && unload() == 1, "retain on failure");
             }
