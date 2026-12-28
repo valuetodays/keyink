@@ -281,3 +281,14 @@ pwsh -NoProfile -File scripts/check-trial.ps1 -Directory D:\trial\v1
 | 再输入完整 QVLF 和空格 | 提交“键墨”，控件最终为 qvlfq尾键墨，输入法总共写两次 |
 
 按键在词库就绪前可能由应用直接输出英文，同一串编码跨越就绪时点可能拆开。此项检查已有透传策略，不引入阻塞、缓存或补发。真实应用如何处理透传键、实体键盘时序及首屏延迟仍待实机验证。
+
+
+[PR #47](https://github.com/valuetodays/keyink/pull/47) 合并至 `4acf621befb0db02e7416736dd8560b948a8545d`。[Main CI #140](https://github.com/valuetodays/keyink/actions/runs/52272978159) Windows 102/102、Ubuntu 99/99，Debug 和 Release 的加载中、就绪边界、后缀及完整编码回放通过。
+
+## P03.07F 预编译索引实验
+
+假设启动时为每个候选创建 String 并建立 BTreeMap 的成本较高。仅在 keyink-dict 示例比较当前快照解码算法与排序索引。两组均读文件、验证 SHA-256、编码和候选合法性，索引按需生成候选并用 [OnceLock](https://doc.rust-lang.org/std/sync/struct.OnceLock.html) 保留顺序。查不到编码返回空。未接入正式 DLL，保留 v1、外置原表和独立扩展包。
+
+- 合成回放覆盖简码、四码、重码顺序、非 BMP、未命中、非法编码、截断、摘要错误、越界、重复及非法文本。固定原表逐编码比对候选数量、内容及顺序，差异直接失败。
+- 实验格式 KI01 使用 32 字节正文摘要、4 字节标记、行数、每行四字节右补零编码和候选区相对结束偏移（数值小端），候选区按行连续存放以 Tab 分隔的 UTF-8。严格递增的编码和偏移必须覆盖整个候选区。仅限临时测试文件。
+- 复现方法为 Windows x64 仓库根目录运行 pwsh -File scripts/measure-index.ps1 本地固定原表路径。每组 20 个全新 Release 进程，交替先后，无进程内预热，未清理系统缓存。加载包含文件读取和校验，随后首次逐前缀查询 Q、QV、QVL、QVLF。宿主在加载前与加载完成后暂停子进程采集进程私有提交量和工作集。最近秩 P99 等于本轮最大值。未测长时间缓存增长、峰值、TSF 激活或显示，无缩放测点或性能门槛。
