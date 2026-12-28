@@ -40,7 +40,14 @@ fn checks_weight_range_and_decimal_syntax() {
 
 #[test]
 fn malformed_rows_do_not_return_partial_results() {
-    let cases = ["乙", "\ta", "乙\t", "乙\tAAAA", "乙\ta\t1\tabcde", "乙\ta\t1\tb\tc"];
+    let cases = [
+        "乙",
+        "\ta",
+        "乙\t",
+        "乙\tAAAA",
+        "乙\ta\t1\tabcde",
+        "乙\ta\t1\tb\tc",
+    ];
     for bad in cases {
         let raw = source(&format!("甲\ta\n# note\n{bad}"));
         let err = parse(raw.as_bytes()).err().unwrap();
