@@ -31,6 +31,22 @@ try {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../target/$profile/keyink_tsf.dll") -Destination $copy
             $baseFile = Join-Path $folder 'keyink-base.snapshot'
             $activeFile = Join-Path $folder 'keyink.snapshot'
+            function Assert-TrialCheck([string]$expected, [string]$hash) {
+                $outcome = 'OK'
+                try {
+                    $options = @{ Directory = $folder }
+                    if ($hash) {
+                        $options.ExpectedDllSha256 = $hash
+                    }
+                    & (Join-Path $PSScriptRoot 'check-trial.ps1') @options
+                } catch {
+                    $outcome = $_.Exception.Message
+                }
+                if ($outcome -ne $expected) {
+                    throw "Trial preflight mismatch, expected $expected"
+                }
+            }
+            Assert-TrialCheck 'BASE_INVALID'
             function Write-TestSnapshot([string]$file, [string]$data) {
                 $bytes = [Text.Encoding]::UTF8.GetBytes($data)
                 $sha = [Security.Cryptography.SHA256]::Create()
@@ -42,12 +58,16 @@ try {
             }
             [ProbeCheck]::RunAutomatic($copy, $service, '')
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
+            Assert-TrialCheck 'OK'
             [ProbeCheck]::RunAutomatic($copy, $service, '急转')
             Write-TestSnapshot $activeFile "keyink-v1`nqvlf`t键墨`t急转`n"
+            Assert-TrialCheck 'OK' (Get-FileHash -LiteralPath $copy).Hash
+            Assert-TrialCheck 'DLL_INVALID' ('0' * 64)
             [ProbeCheck]::RunAutomatic($copy, $service, '键墨')
             $bad = [IO.File]::ReadAllBytes($activeFile)
             $bad[0] = $bad[0] -bxor 1
             [IO.File]::WriteAllBytes($activeFile, $bad)
+            Assert-TrialCheck 'ACTIVE_INVALID'
             [ProbeCheck]::RunAutomatic($copy, $service, '急转')
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t甲`nqvlf`t乙`n"
             [ProbeCheck]::RunAutomatic($copy, $service, '')
@@ -58,6 +78,9 @@ try {
                 $oversize.Dispose()
             }
             [ProbeCheck]::RunAutomatic($copy, $service, '')
+            [IO.File]::WriteAllBytes($copy, [byte[]](1, 2, 3))
+            Assert-TrialCheck 'DLL_INVALID'
+            Write-Output "P03.07C profile=$profile missing/base/active/corrupt/invalid-dll OK"
             Write-Output "P03.07A profile=$profile missing/base/active/digest-fallback/malformed/oversize OK"
         }
     } finally {
