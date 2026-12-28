@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$Source)
+param([Parameter(Mandatory)][string]$Source, [switch]$MeasureRegistered)
 $ErrorActionPreference = 'Stop'
 $timer = [Diagnostics.Stopwatch]::StartNew()
 Write-Host "P03.04B2d start=$([DateTime]::UtcNow.ToString('o'))"
@@ -47,6 +47,9 @@ entries_sha256='$digest'
     }
     [ProbeCheck]::RunAutomatic((Join-Path $plain 'keyink_tsf.dll'), $id, '急转')
     [ProbeCheck]::RunAutomatic((Join-Path $merged 'keyink_tsf.dll'), $id, '键墨')
+    if ($MeasureRegistered) {
+        & (Join-Path $PSScriptRoot 'measure-trial.ps1') -Snapshot (Join-Path $plain 'keyink-base.snapshot')
+    }
     $refused = $false
     try {
         & $prepare -Source $sourcePath -Destination $plain -Packages @($package)

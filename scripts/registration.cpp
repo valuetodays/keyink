@@ -1,6 +1,9 @@
 // Disposable Windows CI only. Neither profile may become the default TIP.
 #include <windows.h>
 #include <msctf.h>
+#include <psapi.h>
+#include <chrono>
+#pragma comment(lib, "psapi.lib")
 #include <wrl/client.h>
 #include <cstdio>
 #include <cstring>
@@ -452,6 +455,79 @@ struct ThreadGuard {
 };
 
 #ifdef KEYINK_PRODUCT
+struct Memory {
+    long long private_kib;
+    long long working_kib;
+};
+
+Memory memory_sample() {
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = static_cast<DWORD>(sizeof(counters));
+    require(GetProcessMemoryInfo(GetCurrentProcess(),
+        reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), counters.cb) != FALSE,
+        "process memory sample");
+    return {static_cast<long long>(counters.PrivateUsage / 1024),
+        static_cast<long long>(counters.WorkingSetSize / 1024)};
+}
+
+// One activation per fresh process. Registration and COM creation are
+// deliberately outside the measured interval. No KeyInkBindSnapshot call.
+void measure_registered(const std::wstring& dll) {
+    Registration transaction;
+    transaction.install(dll, 0);
+    ComPtr<ITfThreadMgr> manager;
+    check(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&manager)), "sample thread manager");
+    TfClientId app = TF_CLIENTID_NULL;
+    check(manager->Activate(&app), "sample thread activation");
+    ThreadGuard thread{manager.Get()};
+    ComPtr<ITfClientId> ids;
+    check(manager.As(&ids), "client id manager");
+    TfClientId client = TF_CLIENTID_NULL;
+    check(ids->GetClientId(service, &client), "sample client id");
+    require(client != TF_CLIENTID_NULL, "empty client id");
+    ComPtr<ITfTextInputProcessor> processor;
+    check(CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&processor)), "sample processor");
+    HMODULE module = GetModuleHandleW(L"keyink_tsf.dll");
+    require(module != nullptr, "sample module");
+    wchar_t path[32768]{};
+    const DWORD size = GetModuleFileNameW(module, path, 32768);
+    require(size > 0 && size < 32768 && std::filesystem::equivalent(path, dll),
+        "wrong sample module");
+    using Status = HRESULT (WINAPI*)(ITfTextInputProcessor*);
+    const auto address = GetProcAddress(module, "KeyInkSnapshotStatus");
+    require(address != nullptr, "missing snapshot status");
+    Status status = nullptr;
+    static_assert(sizeof(status) == sizeof(address));
+    std::memcpy(&status, &address, sizeof(status));
+
+    using Clock = std::chrono::steady_clock;
+    const Memory before = memory_sample();
+    const auto begin = Clock::now();
+    check(processor->Activate(manager.Get(), client), "sample processor activation");
+    const auto activated = Clock::now();
+    HRESULT ready = status(processor.Get());
+    while (ready == 0 && Clock::now() - begin < std::chrono::seconds(10)) {
+        Sleep(1);
+        ready = status(processor.Get());
+    }
+    const auto observed = Clock::now();
+    const Memory after = memory_sample();
+    check(processor->Deactivate(), "sample processor deactivation");
+    processor.Reset();
+    check(manager->Deactivate(), "sample thread deactivation");
+    thread.manager = nullptr;
+    require(ready == 1, "automatic snapshot unavailable");
+    require(transaction.remove(), "sample rollback");
+    transaction.clean_state();
+    const auto micros = [](Clock::duration elapsed) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+    };
+    std::printf("SAMPLE %lld %lld %lld %lld\n", micros(activated - begin), micros(observed - begin),
+        after.private_kib - before.private_kib, after.working_kib - before.working_kib);
+}
+
 void exercise_product(const std::wstring& expected, int fault) {
     HMODULE module = GetModuleHandleW(L"keyink_tsf.dll");
     require(module != nullptr, "registered product not loaded");
@@ -660,6 +736,10 @@ void run(const std::string_view build, const std::string_view mode) {
     require(build == "debug" || build == "release", "unknown build");
     const auto file = std::filesystem::path(L"target") / build / L"keyink_tsf.dll";
     const auto dll = std::filesystem::canonical(file).wstring();
+    if (mode == "measure") {
+        measure_registered(dll);
+        return;
+    }
     if (mode == "recover" || mode == "repeat") {
         recover(dll, mode == "repeat");
         return;
