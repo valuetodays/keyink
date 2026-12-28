@@ -104,3 +104,13 @@ ShiftTap 只识别单击释放。宿主过滤自动重复，按下时提供其�
 八项回放使用合成候选，覆盖 Shift 单击和中断、英文组合键、原码、切换拒绝与取消、失焦、标点及待决输入。真实键位映射、候选窗口和桌面体验留待后续。P01 的核心策略验证不代替 P00.04 或 P03。
 
 2026-12-28 · [PR #15](https://github.com/valuetodays/keyink/pull/15) head 67705be9da2407d9a4f90151e24d3fa9fedbe01a。[PR CI #32](https://github.com/valuetodays/keyink/actions/runs/52223674452) 受测 d5a5e19aba4536d8a7aab56bdf76b7ce40ad8b2b，Windows/Ubuntu 25/9 秒，注册专项 12280 ms。[Main CI #33](https://github.com/valuetodays/keyink/actions/runs/52223810403) 受测 abcee376844890c7caf37b1dff9e46fa237cdec9，20/9 秒，注册专项 11231 ms。两轮每端 43/43（正式核心及版本 35，实验回放 8），零失败和忽略。Windows 每轮三次生命周期与两轮各 32 组双文档验证通过。组合中标点优先级待确认。
+
+## P01.08 组合期间的标点
+
+DEC-09 按建议 D 实施，默认值可通过 Session::set_mark_policy 调整。仅处理 P01.07 已列的八个键。中文样式转换符号，ASCII 样式保留原键。空闲与英文模式沿用原规则。
+
+- Visible（默认）将当前页第一项和标点合成一次写入。无候选时短前缀和四码均保留，返回 Unresolved。
+- MarkOnly 只写标点，成功才取消原组合，包括无候选的情况。
+- Wait 保留原事件及组合，等待显式选择。未支持的符号也返回 Unresolved，调用方不可盲目重放。
+
+拒绝写入时保留原页和快照，重试需重新请求。票据只能用一次。回放覆盖翻页、拒绝重试、忙碌、过期、无匹配、半角及显式等待。暂未接入桌面和持久设置。

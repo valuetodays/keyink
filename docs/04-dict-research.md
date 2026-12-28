@@ -92,3 +92,5 @@ bash scripts/verify-dictionary.sh "/path/to/wubi86.dict.yaml"
 日常 verify.sh 只运行 --self-test，使用独立临时目录的合成样本。覆盖缺失、正确文件、错误 blob、等长替换、换行变化和截断。文件名允许空格。完整原表不纳入日常构建，不缓存或上传。
 
 [专项 PR CI #35](https://github.com/valuetodays/keyink/actions/runs/52224164974) head 9a8d4ef6f87997ba0eae6b6205e8587bdfa47043。2026-12-28 Windows x64 和 Ubuntu x64 均通过原文件核验，报告相同字节数、Git blob 和 SHA-256。两端分别向独立副本追加一个字节，均返回 3。另各通过 6/6 合成用例。测量后恢复原工作流，后续常规 CI 只验证离线合成数据。DICT-01 核验的是字节一致性。DICT-02 仍需独立实现字段解析。
+
+[PR #16](https://github.com/valuetodays/keyink/pull/16) 还原工作流后，[PR CI #36](https://github.com/valuetodays/keyink/actions/runs/52224297717) 和 [Main CI #37](https://github.com/valuetodays/keyink/actions/runs/52224414735) 均通过。main e3e9d3f264b640fe3c6e80d70943b5129c99eb1b，两端各 43/43，离线合成各 6/6。

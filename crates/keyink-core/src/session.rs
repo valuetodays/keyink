@@ -1,6 +1,6 @@
 //! One composition per editing context, with an immutable dictionary view.
 use crate::composition::{Buffer, Change, Input};
-use crate::routing::{Language, Marks, Switch};
+use crate::routing::{Language, MarkPolicy, Marks, Switch};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -106,6 +106,7 @@ pub struct Session<D> {
     policy: Policy,
     empty: EmptyCode,
     language: Language,
+    marks: MarkPolicy,
 }
 
 impl<D: Snapshot> Session<D> {
@@ -122,6 +123,7 @@ impl<D: Snapshot> Session<D> {
         Self {
             empty,
             language: Language::Chinese,
+            marks: MarkPolicy::default(),
             latest: snapshot,
             active: None,
             buffer: Buffer::default(),
@@ -168,6 +170,10 @@ impl<D: Snapshot> Session<D> {
         self.language
     }
 
+    pub fn set_mark_policy(&mut self, policy: MarkPolicy) {
+        self.marks = policy;
+    }
+
     pub fn handle(&mut self, event: Event) -> Outcome {
         if event == Event::Shortcut {
             self.reset_context();
@@ -197,7 +203,23 @@ impl<D: Snapshot> Session<D> {
                 self.language = Language::English;
                 Outcome::Switched(self.language)
             }
-            Event::Mark(_, _) if self.active.is_some() => Outcome::Unresolved(event),
+            Event::Mark(key, style) if self.active.is_some() => {
+                let Some(chinese) = Marks::Chinese.translate(key) else {
+                    return Outcome::Unresolved(event);
+                };
+                let mark = match style {
+                    Marks::Chinese => chinese,
+                    Marks::Ascii => key,
+                };
+                match self.marks {
+                    MarkPolicy::Visible => match self.page().first() {
+                        Some(first) => self.submit(format!("{first}{mark}"), None),
+                        None => Outcome::Unresolved(event),
+                    },
+                    MarkPolicy::MarkOnly => self.submit(mark.to_string(), None),
+                    MarkPolicy::Wait => Outcome::Unresolved(event),
+                }
+            }
             Event::Mark(key, style) => match style.translate(key) {
                 Some(mark) => self.submit(mark.to_string(), None),
                 None => Outcome::Pass,

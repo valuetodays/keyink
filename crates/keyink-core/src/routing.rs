@@ -18,6 +18,15 @@ pub enum Marks {
     Chinese,
 }
 
+/// DEC-09 applies to supported marks during Chinese composition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkPolicy {
+    #[default]
+    Visible,
+    MarkOnly,
+    Wait,
+}
+
 impl Marks {
     pub(crate) fn translate(self, key: char) -> Option<char> {
         if self == Self::Ascii {
