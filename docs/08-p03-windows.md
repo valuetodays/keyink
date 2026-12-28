@@ -422,3 +422,23 @@ Windows x64 MSVC、PowerShell 7，运行 bash scripts/verify.sh。Debug、Releas
 | 加载中宿主被终止 | 父进程只在收到等待检查点后强制终止自己创建的子进程，验证非零退出。随后新进程从同一路径重新加载和选词 |
 
 回放使用 QVLF 加空格。合成自动表首选“键墨”，显式表首选“急转”。强制退出不要求进程内清理回调执行，恢复验证单独记录。未模拟任意磁盘读中断或应用崩溃转储，不涉及实机安装。可整体回退测试和文档。
+
+[PR #52](https://github.com/valuetodays/keyink/pull/52) 合并至 `5fa9a73d24315878888a6a091c4a087e6ec79c71`。[Main CI #158](https://github.com/valuetodays/keyink/actions/runs/52285185405) Windows 112/112、Ubuntu 102/102，加载期间六种情形 Debug 与 Release 均通过。
+
+## P03.08 日常输入兼容性
+
+先做 A 单按 Shift 和快捷键、B 布局标点。接着用正式 DLL 复查 C 四码重码、空码和连续输入，D 候选定位与多屏边界。合成回放在 Windows x64 运行 bash scripts/verify.sh，实机对照独立验收。沿用 P01.07、DEC-08 和 DEC-09 试用策略，不冻结发行偏好。
+
+### P03.08A–B
+
+| 操作 | 预期 |
+| --- | --- |
+| 有组合时单按 Shift | 按下透传，抬起预判只判断归属，实际抬起才撤销组合并切换。抬起仍交给应用，重复抬起无效 |
+| 英文模式按字母、标点和快捷键 | 透传，另一侧 Shift 单击后可正常编码 |
+| Shift 加字母、双 Shift、Ctrl、Alt、Win、Caps Lock、失焦中断 | 不误切换，不写内容，快捷键透传 |
+| 中文模式按八种标点 | 按线程键盘布局识别逗号、句号、问号、叹号、分号、冒号、左右圆括号。已有候选时将当前页第一项和标点一次提交 |
+| 未支持的标点或无候选时按标点 | 宿主取得按键，撤销过期组合，不合成候选，不重放 |
+
+依据 [OnTestKeyDown](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeyeventsink-ontestkeydown) 和 [OnTestKeyUp](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeyeventsink-ontestkeyup) 记录修饰键序列，语言变化只在匹配的实际释放入口执行。[ToUnicodeEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-tounicodeex) 使用标志 4，限主键盘数字及 OEM 标点键。测试通过 [SetKeyboardState](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setkeyboardstate) 设置当前测试线程的合成状态，结束时还原。无需全局钩子。未确定独立半角标点切换键、小数点特例和按应用记忆偏好，不增加新快捷键。
+
+[CI #159](https://github.com/valuetodays/keyink/actions/runs/52286916443) Windows 首次回放在透传键的按下断言失败。预判拒绝无候选标点会清除旧组合，若宿主仍发来按下回调，不能重新按空闲标点接管。对标点只接受同一上下文已预判接管且布局结果一致的按下事件。异步候选后紧跟标点沿用有界顺序队列，避免覆盖尚未完成的写入。

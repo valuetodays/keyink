@@ -13,6 +13,8 @@ use std::sync::Arc;
 pub(super) type Batch = std::cell::Cell<Vec<keyink_windows::edits::Edit<Data>>>;
 
 pub(super) struct Engine {
+    tap: keyboard::Tap,
+    predicted_mark: Option<(usize, char)>,
     driver: Driver<Data>,
     popup: Option<crate::popup::Popup>,
     retry: Option<usize>,
@@ -30,6 +32,8 @@ impl Engine {
 
     pub(super) fn from_data(data: Arc<Data>) -> Option<Self> {
         Some(Self {
+            tap: keyboard::Tap::default(),
+            predicted_mark: None,
             driver: Self::driver(&data)?,
             data,
             popup: None,
@@ -64,6 +68,8 @@ impl Engine {
     }
 
     pub(super) fn reset(&mut self) {
+        self.tap.interrupt();
+        self.predicted_mark = None;
         self.popup = None;
         self.retry = None;
         self.pending = Weak::new();
@@ -125,8 +131,7 @@ impl Engine {
         processor: This,
         ctx: This,
         client: u32,
-        vk: usize,
-        test: bool,
+        stroke: Stroke,
     ) -> bool {
         let keys = unsafe { &(*processor).keys };
         let epoch = keys.epoch.load(Ordering::Acquire);
@@ -139,11 +144,46 @@ impl Engine {
             self.reset();
             self.document = Some((identity, self.driver.focus(Access::Editable)));
         }
-        if keys.epoch.load(Ordering::Acquire) != epoch || modified() {
+        if keys.epoch.load(Ordering::Acquire) != epoch {
             self.reset();
             return false;
         }
+        let prediction = self.predicted_mark.take();
         let pending = self.pending.upgrade();
+        if stroke.shift() {
+            if pending.is_some() {
+                self.tap.interrupt();
+                return false;
+            }
+            if !self.tap.observe(stroke) {
+                return false;
+            }
+            if matches!(stroke.phase, Phase::TestUp) {
+                return true;
+            }
+            if let Some((_, focus)) = &self.document {
+                self.driver.press(focus, Key::ShiftTap);
+            }
+            self.reset();
+            return false;
+        }
+        self.tap.interrupt();
+        let test = matches!(stroke.phase, Phase::Test);
+        let vk = stroke.vk;
+        let key = stroke.key();
+        // A declined test can cancel an unmatched prefix. Never reinterpret
+        // its down callback as a new idle punctuation event.
+        let mark = match key {
+            Key::Mark(c) => Some((vk, c)),
+            _ => None,
+        };
+        if !test && mark != prediction {
+            return false;
+        }
+        if matches!(key, Key::Shortcut) {
+            self.reset();
+            return false;
+        }
         if pending.is_none() {
             self.held.clear();
             self.selected = false;
@@ -155,14 +195,16 @@ impl Engine {
                 return true;
             }
             // At capacity leave all admitted words intact and pass excess input.
-            if letter && self.held.len() >= 31 {
+            let continuation = letter || mark.is_some();
+            if continuation && self.held.len() >= 31 {
                 return false;
             }
-            if !letter {
+            if !continuation {
                 self.reset();
                 return vk == 0x1b;
             }
             if test {
+                self.predicted_mark = mark;
                 return true;
             }
             if !self.advance() {
@@ -173,12 +215,12 @@ impl Engine {
         let Some((_, focus)) = &self.document else {
             return false;
         };
-        let key = Key::Virtual(u16::try_from(vk).unwrap_or(0));
-        if !self.driver.test(focus, key) {
+        if !self.driver.test(focus, key) || !self.driver.can_submit_mark(focus, key) {
             self.reset();
             return false;
         }
         if test {
+            self.predicted_mark = mark;
             return true;
         }
         match self.driver.press(focus, key) {
@@ -222,17 +264,4 @@ impl Engine {
             }
         }
     }
-}
-
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn GetKeyState(key: i32) -> i16;
-}
-
-fn modified() -> bool {
-    // SAFETY: read only modifier state from this thread's queue.
-    [16, 17, 18, 91, 92]
-        .iter()
-        .any(|&vk| unsafe { GetKeyState(vk) } < 0)
-        || unsafe { GetKeyState(20) } & 1 != 0
 }

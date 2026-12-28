@@ -76,6 +76,17 @@ impl<D: Snapshot> Driver<D> {
         self.0.borrow().test(focus, key)
     }
 
+    /// A visible-first mark cannot be submitted for an unmatched prefix.
+    pub fn can_submit_mark(&self, focus: &Focus, key: Key) -> bool {
+        if !matches!(key, Key::Mark(_)) {
+            return true;
+        }
+        self.0
+            .borrow()
+            .view(focus)
+            .is_none_or(|v| !v.items.is_empty())
+    }
+
     pub fn press(&self, focus: &Focus, key: Key) -> Step<D> {
         match self.0.borrow_mut().press(focus, key) {
             Outcome::Submit(ticket) => Step::Edit(Edit {
