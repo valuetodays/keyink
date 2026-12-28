@@ -32,6 +32,7 @@ cargo build "${scope[@]}" --locked
 cargo test "${scope[@]}" --locked
 cargo test --locked -p keyink-core --example audit_coverage
 cargo test --locked -p keyink-core --example bench_dictionary
+cargo test --locked -p keyink-dict --example index_trial
 if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
     cargo build --locked --release -p keyink-tsf
     pwsh -STA -NoProfile -NonInteractive -File scripts/test-probe.ps1
