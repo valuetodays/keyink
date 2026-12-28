@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$Source, [switch]$MeasureRegistered)
+param([Parameter(Mandatory)][string]$Source, [switch]$MeasureRegistered, [switch]$MeasureCache)
 $ErrorActionPreference = 'Stop'
 $timer = [Diagnostics.Stopwatch]::StartNew()
 Write-Host "P03.04B2d start=$([DateTime]::UtcNow.ToString('o'))"
@@ -47,6 +47,23 @@ entries_sha256='$digest'
     }
     [ProbeCheck]::RunAutomatic((Join-Path $plain 'keyink_tsf.dll'), $id, '急转')
     [ProbeCheck]::RunAutomatic((Join-Path $merged 'keyink_tsf.dll'), $id, '键墨')
+    if ($MeasureCache) {
+        $prior = $env:KEYINK_CACHE_TRIAL
+        try {
+            $env:KEYINK_CACHE_TRIAL = Join-Path $plain 'keyink-base.snapshot'
+            $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+            $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+            Write-Host "CACHE cpu=$($cpu.Name) logical=$([Environment]::ProcessorCount) ram_mib=$([math]::Round($ram / 1MB))"
+            $log = cargo test --locked --release -p keyink-tsf --lib -- keys::engine::data::retention::cache_lifetime --exact --nocapture
+            $status = $LASTEXITCODE
+            $log | Write-Host
+            if ($status -ne 0 -or $log -notcontains 'CACHE full cycles=3 OK') {
+                throw 'Cache trial failed'
+            }
+        } finally {
+            $env:KEYINK_CACHE_TRIAL = $prior
+        }
+    }
     if ($MeasureRegistered) {
         & (Join-Path $PSScriptRoot 'measure-trial.ps1') -Snapshot (Join-Path $plain 'keyink-base.snapshot')
     }
@@ -85,7 +102,12 @@ entries_sha256='$digest'
         foreach ($stage in 'base', 'enabled', 'restored') {
             $bytes = [IO.File]::ReadAllBytes((Join-Path $dir $stage))
             Write-Host "P03.04B2d profile=$profile stage=$stage bytes=$($bytes.Length)"
-            [ProbeCheck]::RunSnapshot($dll, $id, $bytes, ($stage -eq 'enabled'))
+            if ($MeasureCache -and $profile -eq 'release' -and $stage -eq 'base') {
+                [ProbeCheck]::RunContinuous($dll, $id, $bytes)
+                Write-Host 'CACHE continuous=586 readback OK'
+            } else {
+                [ProbeCheck]::RunSnapshot($dll, $id, $bytes, ($stage -eq 'enabled'))
+            }
         }
     }
     if ((Get-FileHash -LiteralPath $sourcePath).Hash -ne $hash) {
