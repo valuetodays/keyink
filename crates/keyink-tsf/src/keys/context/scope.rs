@@ -48,7 +48,7 @@ struct Scope {
 #[repr(C, align(8))]
 struct Variant {
     header: [u16; 4],
-    data: [This; 2],
+    data: [*mut c_void; 2],
 }
 
 #[link(name = "oleaut32")]
@@ -112,7 +112,7 @@ unsafe fn read(ctx: This, cookie: u32) -> Option<Access> {
     {
         return None;
     }
-    let scope = unsafe { Owned::get(value.data[0], &SCOPE) }.ok()?;
+    let scope = unsafe { Owned::get(value.data[0].cast(), &SCOPE) }.ok()?;
     let get = unsafe { (*table::<Scope>(scope.0)).scopes };
     let mut data = ptr::null_mut();
     let mut count = 0;
