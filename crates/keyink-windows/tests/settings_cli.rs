@@ -25,6 +25,14 @@ fn round_trip_across_processes() {
     run(&["import", "custom.json"], true);
     let custom = run(&["show"], true);
     assert_ne!(custom, defaults);
+    run(&["export", "converted.json"], true);
+    let exported = fs::read(dir.join("converted.json")).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+    assert_eq!(data["settings.version"], 2);
+    assert_eq!(data["candidate.pageSize"], 8);
+    assert!(data.get("page_size").is_none());
+    run(&["import", "converted.json"], true);
+    assert_eq!(run(&["show"], true), custom);
     fs::write(&source, "{}").unwrap();
     run(&["import", "custom.json"], false);
     assert_eq!(run(&["show"], true), custom);

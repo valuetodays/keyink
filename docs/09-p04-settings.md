@@ -4,21 +4,22 @@
 
 ## DEC-10 确认的默认值
 
-| 编号 | JSON 字段 | 默认值和含义 |
+| 设置菜单 | JSON 键名 | 默认值和含义 |
 | --- | --- | --- |
-| 01、02 | ascii_dot_after_digit | true，数字后保留 ASCII 点号，包括 3.14、1.2.3 和 192.168.1.1。第一处点号无法预知后续用途，所以共用一个开关 |
-| 03 | auto_commit_unique | true，四码唯一候选自动提交。关闭则手动确认 |
-| 04 | fifth_key | visible，重码等候选择，第五码提交当前页首项。first 提交全表该编码首项，wait 等待手动选择。空码继续按 DEC-08 重开 |
-| 05 | shift_toggle | true，单按 Shift 取消当前组合并切换中英文。关闭后透传 |
-| 06 | ctrl_period | true，Ctrl + 主键盘句点切换中英文标点。关闭后交给应用 |
-| 06 | chinese_punctuation | true，中文模式初始使用中文标点。false 使用英文标点 |
-| 07 | page_size | 5，每页 1 到 9 项 |
-| 08 | orientation | horizontal 横排，可选 vertical 竖排 |
-| 09 | remember_language_per_app | true，按应用分别记忆中英文。首批按宿主进程生存期隔离，不保存程序路径、窗口名或输入历史 |
+| 配置 | `settings.version` | 2，文件格式版本，不作为菜单选项 |
+| 输入 | `input.autoCommitUnique` | true，四码唯一候选自动提交。关闭则手动确认 |
+| 输入 | `input.fifthKey` | visible，重码等候选择，第五码提交当前页首项。first 提交全表该编码首项，wait 等待手动选择。空码继续按 DEC-08 重开 |
+| 输入 | `input.rememberLanguagePerApp` | true，按应用分别记忆中英文。首批按宿主进程生存期隔离，不保存程序路径、窗口名或输入历史 |
+| 标点 | `punctuation.chinese` | true，中文模式初始使用中文标点。false 使用英文标点 |
+| 标点 | `punctuation.asciiDotAfterDigit` | true，数字后保留 ASCII 点号，包括 3.14、1.2.3 和 192.168.1.1。第一处点号无法预知后续用途，所以共用一个开关 |
+| 快捷键 | `shortcuts.shiftToggle` | true，单按 Shift 取消当前组合并切换中英文。关闭后透传 |
+| 快捷键 | `shortcuts.ctrlPeriod` | true，Ctrl + 主键盘句点切换中英文标点。关闭后交给应用 |
+| 候选窗 | `candidate.pageSize` | 5，每页 1 到 9 项 |
+| 候选窗 | `candidate.orientation` | horizontal 横排，可选 vertical 竖排 |
 
 ## P04.01 文件与工具
 
-当前用户的 `%LOCALAPPDATA%\KeyInk\settings.json` 是唯一配置文件。[完整示例](../examples/settings.json) 可复制后手改。采用 JSON 一种格式，避免两个文件互相覆盖。UTF-8，上限 64 KiB，version 必须为整数 1。缺失的可选项使用默认值。未知字段、重复字段、非法值、错误类型或不支持的版本整体拒绝，禁止部分写入。文件缺失使用默认值。运行时解析失败保留原文件并按默认值工作。
+当前用户的 `%LOCALAPPDATA%\KeyInk\settings.json` 是唯一配置文件。[完整示例](../examples/settings.json) 可复制后手改。采用 JSON 一种格式，避免两个文件互相覆盖。UTF-8，上限 64 KiB，新版要求 `settings.version` 为整数 2。缺失的可选项使用默认值。未知字段、重复字段、非法值、错误类型或不支持的版本整体拒绝，禁止部分写入。文件缺失使用默认值。运行时解析失败保留原文件并按默认值工作。
 
 仓库根目录可运行 `cargo build --locked --release -p keyink-windows --bin keyink-settings`。在 PowerShell 进入 target/release 后，每条命令独立执行。
 
@@ -45,3 +46,40 @@
 ### 可重放验收
 
 `bash scripts/verify.sh` 在 Windows 隔离当前用户目录，使用合成快照、真实 DLL 与隐藏编辑框。每轮分别测试缺文件、自定义配置、非法页大小。默认 QVLF 单候选直接提交，AAAA 七候选翻页后 Q 提交第六项，横排高度不变。自定义手动提交、每页四项、竖排及 first 时，末页高度缩小，第五码提交第一项。对照数字后点号、Ctrl + 句点、Shift 与焦点恢复。坏文件须保留原样并使用默认行为。第四组开启 wait、每页九项、英文标点，关闭语言记忆，验证第五码保留候选、第七项可选、组合加半角逗号、失焦后恢复中文。桌面应用、真实多屏缩放、完整词库复测另记。
+
+## P04.03A 菜单与点分键名
+
+[PR #56](https://github.com/valuetodays/keyink/pull/56) 合并至 `753b99d36bef40b6bb8133a18993d9393cb4b5fe`。[Main CI #169](https://github.com/valuetodays/keyink/actions/runs/52291666978) Windows 119/119、Ubuntu 109/109，debug 和 release 四组配置回放通过。
+
+键名与菜单共用一套分类。点号属于键名本身，所有值都在同一层。只改候选窗时可以直接这样写。
+
+```json
+{
+  "settings.version": 2,
+  "candidate.pageSize": 7,
+  "candidate.orientation": "vertical"
+}
+```
+
+使用标准 JSON，不支持注释和尾逗号。v1 文件继续用 `"version": 1` 和原有下划线键名。读取、校验不会重写文件。新版工具显示、导出、导入保存和恢复默认统一使用 v2。新旧格式混用、重复键、嵌套对象和未知键均拒绝。旧版程序不能读取 v2，回退前请保留原始 v1 文件副本。升级可先用新版 export 导出新文件，核对后再 import。两个版本使用相同默认值。
+
+### 在 VS Code 中编辑
+
+将 [settings.schema.json](../examples/settings.schema.json) 下载到本机。可以在 VS Code 用户设置中为键墨文件单独关联本地 Schema。将以下数组项加入已有的 `json.schemas`，按实际位置修改路径。此片段只用于编辑器设置，勿放入键墨文件。
+
+```json
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["**/KeyInk/settings.json"],
+      "url": "file:///C:/KeyInk/settings.schema.json"
+    }
+  ]
+}
+```
+
+Schema 包含中文说明、枚举、页大小范围和默认值。运行时不依赖编辑器或网络。图形设置页沿用同一菜单和选项名，后续单独验收。
+
+### 回归范围
+
+双平台测试覆盖全字段迁移、示例与默认值一致、Schema 键名和默认值、混写与重复拒绝、跨进程导出再导入。Windows 合成快照保留旧版手动确认回放，另用新版执行竖排、非法页大小回退、等待选词等场景。VS Code 交互提示与实机输入另验。
