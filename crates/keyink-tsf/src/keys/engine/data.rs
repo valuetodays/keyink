@@ -156,3 +156,6 @@ mod tests {
         assert_eq!(data.lookup("b")[0], long);
     }
 }
+
+#[cfg(test)]
+mod retention;

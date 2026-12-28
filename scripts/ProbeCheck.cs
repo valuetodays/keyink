@@ -590,6 +590,22 @@ public static class ProbeCheck {
                 for (int i = 0; i < 45; i++) {
                     Select("fpgc", i, page[i + 1]);
                 }
+                if (longReplay) {
+                    int pairs = 0;
+                    foreach (string row in rows) {
+                        int tab = row.IndexOf('\t');
+                        if (tab < 1 || row.StartsWith("qvlf\t", StringComparison.Ordinal)) {
+                            continue;
+                        }
+                        string[] fields = row.Split('\t');
+                        Select("qvlf", 0, "急转");
+                        Select(fields[0], 0, fields[1]);
+                        if (++pairs == 256) {
+                            break;
+                        }
+                    }
+                    Check(pairs == 256 && commits == 586, "continuous input count");
+                }
                 var actual = new System.Text.StringBuilder(expected.Length + 1);
                 Check(GetWindowTextW(ctx.Window, actual, actual.Capacity) == expected.Length
                     && actual.ToString() == expected.ToString(), "full table Edit readback");
@@ -923,6 +939,18 @@ public static class ProbeCheck {
 
     public static void RunAutomatic(string path, Guid service, string expected) {
         RunCase(path, service, null, false, expected);
+    }
+
+    [ThreadStatic]
+    private static bool longReplay;
+
+    public static void RunContinuous(string path, Guid service, byte[] snapshot) {
+        try {
+            longReplay = true;
+            RunSnapshot(path, service, snapshot, false);
+        } finally {
+            longReplay = false;
+        }
     }
 
     public static void RunSnapshot(string path, Guid service, byte[] snapshot, bool extended) {
