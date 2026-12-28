@@ -91,7 +91,7 @@ fn main() -> Result<(), &'static str> {
     drop(rows);
     drop(bytes);
     if mode == "tree" {
-        let keys = dict.entries().map(|row| row.0).collect();
+        let keys: Vec<_> = dict.entries().map(|row| row.0).collect();
         if keys.is_empty() {
             return Err("no ordinary codes");
         }
