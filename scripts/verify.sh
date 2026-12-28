@@ -25,6 +25,7 @@ if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
     scope=(--workspace)
     export CARGO_TARGET_DIR="target"
 fi
+bash scripts/verify-dictionary.sh --self-test
 cargo fmt --all -- --check
 cargo clippy "${scope[@]}" --all-targets --locked -- -D warnings
 cargo build "${scope[@]}" --locked

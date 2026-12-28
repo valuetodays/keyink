@@ -38,7 +38,7 @@ jobs:
           KEYINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./scripts/verify-registration.ps1
       - name: DICT-01 one-time upstream measurement (PR only)
-        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-24.04'
+        if: github.event_name == 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
@@ -48,3 +48,11 @@ jobs:
           blob="$(git hash-object --no-filters -- "$file")"
           test "$blob" = '58d8f794577ebedacb4b7ce71a8b885aca75a8eb'
           echo "DICT-01 blob=$blob bytes=$(wc -c < "$file") digest=$(sha256sum < "$file" | cut -d' ' -f1)"
+          bash scripts/verify-dictionary.sh "$file"
+          cp "$file" "$file.test"
+          trap 'rm -f -- "$file" "$file.test"' EXIT
+          printf 'x' >> "$file.test"
+          reject=0
+          bash scripts/verify-dictionary.sh "$file.test" || reject=$?
+          test "$reject" = 3
+          echo "DICT-01 truncated-or-extended negative OK"

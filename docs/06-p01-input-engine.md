@@ -102,3 +102,5 @@ ShiftTap 只识别单击释放。宿主过滤自动重复，按下时提供其�
 空闲中文模式下，Marks::Ascii 透传，Marks::Chinese 将逗号、句号、问号、叹号、分号、冒号、左右圆括号映射到对应中文标点。未映射字符透传。标点沿用一次性提交。组合期间的标点返回 Unresolved 并保留原事件及编码。需由调用方决定先选词还是取消，不允许默默丢弃或循环重放。小数点、成对引号、选词快捷键优先级和发行默认偏好未冻结。
 
 八项回放使用合成候选，覆盖 Shift 单击和中断、英文组合键、原码、切换拒绝与取消、失焦、标点及待决输入。真实键位映射、候选窗口和桌面体验留待后续。P01 的核心策略验证不代替 P00.04 或 P03。
+
+2026-12-28 · [PR #15](https://github.com/valuetodays/keyink/pull/15) head 67705be9da2407d9a4f90151e24d3fa9fedbe01a。[PR CI #32](https://github.com/valuetodays/keyink/actions/runs/52223674452) 受测 d5a5e19aba4536d8a7aab56bdf76b7ce40ad8b2b，Windows/Ubuntu 25/9 秒，注册专项 12280 ms。[Main CI #33](https://github.com/valuetodays/keyink/actions/runs/52223810403) 受测 abcee376844890c7caf37b1dff9e46fa237cdec9，20/9 秒，注册专项 11231 ms。两轮每端 43/43（正式核心及版本 35，实验回放 8），零失败和忽略。Windows 每轮三次生命周期与两轮各 32 组双文档验证通过。组合中标点优先级待确认。
