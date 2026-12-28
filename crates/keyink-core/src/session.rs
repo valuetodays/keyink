@@ -35,6 +35,8 @@ pub enum Outcome {
     Pass,
     Updated,
     Cleared,
+    /// Consumed a valid fifth letter while deliberately retaining an empty code.
+    Ignored,
     Boundary,
     Invalid,
     Full(char),
@@ -64,7 +66,16 @@ pub enum Fifth {
     Visible,
 }
 
-/// No implicit product defaults. Policy stays fixed for this session.
+/// DEC-08 applies only to four letters without any exact match.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmptyCode {
+    Keep,
+    #[default]
+    Restart,
+    ReplaceLast,
+}
+
+/// Unique and rollover behavior remain explicit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub unique: Unique,
@@ -85,11 +96,22 @@ pub struct Session<D> {
     size: NonZeroUsize,
     pending: Option<Pending>,
     policy: Policy,
+    empty: EmptyCode,
 }
 
 impl<D: Snapshot> Session<D> {
     pub fn new(snapshot: Arc<D>, size: NonZeroUsize, policy: Policy) -> Self {
+        Self::with_empty_code(snapshot, size, policy, EmptyCode::default())
+    }
+
+    pub fn with_empty_code(
+        snapshot: Arc<D>,
+        size: NonZeroUsize,
+        policy: Policy,
+        empty: EmptyCode,
+    ) -> Self {
         Self {
+            empty,
             latest: snapshot,
             active: None,
             buffer: Buffer::default(),
@@ -113,6 +135,11 @@ impl<D: Snapshot> Session<D> {
             Some(source) => source.lookup(self.code()),
             None => &[],
         }
+    }
+
+    /// A short prefix without a match may still grow into a valid code.
+    pub fn is_empty_code(&self) -> bool {
+        self.code().len() == 4 && self.matches().is_empty()
     }
 
     pub fn page(&self) -> &[String] {
@@ -163,6 +190,17 @@ impl<D: Snapshot> Session<D> {
         match self.buffer.apply(input) {
             Change::Pass => Outcome::Pass,
             Change::Full(c) => {
+                if self.is_empty_code() {
+                    match self.empty {
+                        EmptyCode::Keep => return Outcome::Ignored,
+                        EmptyCode::Restart => self.reset_context(),
+                        EmptyCode::ReplaceLast => {
+                            self.buffer.apply(Input::Backspace);
+                        }
+                    }
+                    // Both paths shortened the buffer. Reuse normal lookup and auto-commit.
+                    return self.edit(Input::Letter(c));
+                }
                 let index = match self.policy.fifth {
                     Fifth::Wait => return Outcome::Full(c),
                     Fifth::First => 0,

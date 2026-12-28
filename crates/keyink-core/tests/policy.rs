@@ -102,8 +102,10 @@ fn empty_code_and_reserved_letter_never_force_commit() {
     enter(&mut s, "yyyy");
     assert!(s.page().is_empty());
     assert_eq!(s.handle(Event::Edit(Letter('z'))), Outcome::Pass);
-    assert_eq!(s.handle(Event::Edit(Letter('x'))), Outcome::Full('x'));
     assert_eq!(s.code(), "yyyy");
+    assert_eq!(s.handle(Event::Edit(Letter('x'))), Outcome::Updated);
+    assert_eq!(s.code(), "x");
+    assert_eq!(s.page(), ["甲"]);
 }
 
 #[test]
