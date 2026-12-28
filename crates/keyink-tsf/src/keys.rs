@@ -1,6 +1,7 @@
 //! STA only. The owner is pinned by the advised sink until unsubscription.
 mod context;
 mod engine;
+mod loader;
 
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicPtr};
@@ -97,6 +98,8 @@ pub(super) struct Keys {
     // Equality token only. Never dereference or send messages to a saved HWND.
     window: std::cell::Cell<usize>,
     engine: std::cell::Cell<Option<engine::Engine>>,
+    bound: std::cell::Cell<bool>,
+    automatic: std::cell::OnceCell<loader::Slot>,
 }
 
 impl Keys {
@@ -109,13 +112,25 @@ impl Keys {
         }
     }
 
+    pub(super) fn status(&self) -> i32 {
+        if self.bound.get() {
+            return 1;
+        }
+        match self.automatic.get().and_then(|slot| slot.get()) {
+            Some(Some(_)) => 1,
+            Some(None) => -1,
+            None => 0,
+        }
+    }
+
     pub(super) fn bind(&self, bytes: &[u8]) -> i32 {
         if self.changing.load(Ordering::Acquire) || self.inspecting.load(Ordering::Acquire) {
             return E_UNEXPECTED;
         }
-        let Some(engine) = engine::Engine::parse(bytes) else {
+        let Some(engine) = engine::Engine::decode(bytes).and_then(engine::Engine::from_data) else {
             return E_INVALIDARG;
         };
+        self.bound.set(true);
         self.engine.set(Some(engine));
         S_OK
     }
@@ -140,6 +155,9 @@ pub(super) unsafe fn start(this: This, thread: This, client: u32) -> i32 {
                 keys.manager.store(manager.0, Ordering::Release);
                 std::mem::forget(manager);
                 obj.client.store(client, Ordering::Release);
+                if !keys.bound.get() {
+                    keys.automatic.get_or_init(loader::start);
+                }
             } else {
                 keys.focused.store(false, Ordering::Release);
             }
@@ -228,6 +246,11 @@ unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, phase: Phase) -> i32
         }
         let epoch = keys.epoch.load(Ordering::Acquire);
         let mut engine = keys.engine.take();
+        if engine.is_none() && matches!(phase, Phase::Test) && !keys.bound.get() {
+            if let Some(Some(data)) = keys.automatic.get().and_then(|slot| slot.get()) {
+                engine = engine::Engine::from_data(data.clone());
+            }
+        }
         let release = matches!(phase, Phase::Up);
         let test = matches!(phase, Phase::Test);
         let access = if release {

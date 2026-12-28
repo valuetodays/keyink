@@ -22,6 +22,42 @@ try {
             Write-Output "P03.04B1 profile=$profile cycle=$cycle lifecycle/pass-through/retry OK"
         }
     }
+    $temp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
+    try {
+        foreach ($profile in 'debug', 'release') {
+            $folder = Join-Path $temp $profile
+            [void][IO.Directory]::CreateDirectory($folder)
+            $copy = Join-Path $folder 'keyink_tsf.dll'
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../target/$profile/keyink_tsf.dll") -Destination $copy
+            $baseFile = Join-Path $folder 'keyink-base.snapshot'
+            $activeFile = Join-Path $folder 'keyink.snapshot'
+            function Write-TestSnapshot([string]$file, [string]$data) {
+                $bytes = [Text.Encoding]::UTF8.GetBytes($data)
+                $sha = [Security.Cryptography.SHA256]::Create()
+                try {
+                    [IO.File]::WriteAllBytes($file, ($sha.ComputeHash($bytes) + $bytes))
+                } finally {
+                    $sha.Dispose()
+                }
+            }
+            [ProbeCheck]::RunAutomatic($copy, $service, '')
+            Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
+            [ProbeCheck]::RunAutomatic($copy, $service, '急转')
+            Write-TestSnapshot $activeFile "keyink-v1`nqvlf`t键墨`t急转`n"
+            [ProbeCheck]::RunAutomatic($copy, $service, '键墨')
+            $bad = [IO.File]::ReadAllBytes($activeFile)
+            $bad[0] = $bad[0] -bxor 1
+            [IO.File]::WriteAllBytes($activeFile, $bad)
+            [ProbeCheck]::RunAutomatic($copy, $service, '急转')
+            Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t甲`nqvlf`t乙`n"
+            [ProbeCheck]::RunAutomatic($copy, $service, '')
+            Write-Output "P03.07A profile=$profile missing/base/active/digest-fallback/malformed OK"
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temp) {
+            Remove-Item -LiteralPath $temp -Recurse -Force
+        }
+    }
     # Only the short-lived child exits at the checkpoint. Never terminate an
     # existing host. The second process must load the same DLL from scratch.
     foreach ($profile in 'debug', 'release') {

@@ -10,6 +10,7 @@
 | P03.04 | 正式 COM 与 TSF 接线 | 类工厂、按键订阅、焦点与访问判定、编辑回调、卸载及异常边界 |
 | P03.05 | 组合与候选呈现 | 文档组合串、选词翻页、光标位置、多屏 DPI、焦点及无障碍 |
 | P03.06 | 注册恢复和宿主矩阵 | 独立标识、回滚、宿主重启、实机输入和清理 |
+| P03.07A | 外置快照 | 正式 DLL 自动发现、完整性检查、基础回退与按键透传 |
 
 ## P03.01–03 约定
 
@@ -188,3 +189,13 @@ Windows 合成回放在正式 DLL 中打开五项首页，移动光标切到一�
 [CI #119](https://github.com/valuetodays/keyink/actions/runs/52262673471) 在 Debug 第一个中断点读取标记时失败，未进入错误标识拒绝分支。移除对两次读取长度完全相同的依赖，改为 64 KiB 上限的一次读取，按实际字节数校验长度及终止符，保持完整内容比较。
 
 [CI #120](https://github.com/valuetodays/keyink/actions/runs/52262907345) 两种构建共 12 轮中断恢复通过。追加正确标识搭配错误构建路径的拒绝验证。首次恢复必须看见完整阶段记录，重复恢复必须从无残留状态开始，防止先前误删被幂等逻辑掩盖。
+
+[PR #42](https://github.com/valuetodays/keyink/pull/42) 合并至 `438a07a68e469d50dc9711b771ee0cd4df02e2ad`。[Main CI #122](https://github.com/valuetodays/keyink/actions/runs/52263440713) Windows 98/98、Ubuntu 95/95，各合成 6/6，12 轮中断恢复与 24 次不匹配拒绝通过。
+
+## P03.07A 正式 DLL 自动加载
+
+快照文件前 32 字节为其余字节的 SHA-256 原始摘要，正文沿用 keyink-v1 有序 UTF-8，末尾换行，正文上限 8 MiB。摘要用于检测损坏，不证明来源。仅在受信任的本地固定磁盘 DLL 目录部署，文件本身不接受重解析点。管理端 replay 示例的第二个参数指定输出目录，独立生成 keyink-base.snapshot 和包含合成扩展的 keyink.snapshot，不改原表。扩展版为已编译的完整视图，DLL 不在按键路径上合并词库。
+
+显式绑定优先。未绑定时首次成功激活使用 [Windows 线程池](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-trysubmitthreadpoolcallback) 后台读入，先尝试 keyink.snapshot，失败后尝试 keyink-base.snapshot。后台只发布不可变索引，不访问 STA 处理器。独立持有 DLL 引用，通过 [FreeLibraryWhenCallbackReturns](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-freelibrarywhencallbackreturns) 在回调结束后释放。KeyInkSnapshotStatus 由同 STA 持有主接口的诊断宿主调用，1 就绪、0 尚未完成、-1 不可用。按键预判接入就绪快照，未就绪或校验失败时透传。每个处理器只尝试一次，替换文件后须新建处理器。
+
+scripts/test-probe.ps1 在临时目录使用 Debug 和 Release 原生 DLL，省略手工绑定，回放 qvlf 的基础、扩展与摘要损坏回退。文件缺失、损坏且基础表重复编码时检查透传。scripts/test-full-dictionary.ps1 提供固定原表专项入口。真实桌面、跨进程热更新、安装器及首键延迟仍待验证。

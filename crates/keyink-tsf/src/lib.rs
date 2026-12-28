@@ -305,3 +305,20 @@ pub unsafe extern "system" fn KeyInkBindSnapshot(
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| obj.keys.bind(data)))
         .unwrap_or(E_UNEXPECTED)
 }
+
+/// Read readiness without waiting: 1 ready, 0 pending, -1 unavailable.
+///
+/// # Safety
+/// The caller must hold a live primary processor interface from this DLL on
+/// the owning STA for the whole call. No address or dictionary bytes escape.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn KeyInkSnapshotStatus(processor: *mut c_void) -> i32 {
+    if processor.is_null() {
+        return E_POINTER;
+    }
+    let obj = unsafe { &*processor.cast::<Object>() };
+    if !ptr::eq(obj.table, &INSTANCE_TABLE.base) {
+        return E_UNEXPECTED;
+    }
+    obj.keys.status()
+}
