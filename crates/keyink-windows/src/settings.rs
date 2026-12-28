@@ -282,12 +282,40 @@ impl Settings {
             .write_all(json.as_bytes())
             .and_then(|_| file.sync_all());
         drop(file);
-        if written.and_then(|_| fs::rename(&temp, path)).is_err() {
+        if written.and_then(|_| replace_file(&temp, path)).is_err() {
             let _ = fs::remove_file(temp);
             return Err("Cannot replace settings");
         }
         Ok(())
     }
+}
+
+#[cfg(not(windows))]
+fn replace_file(staged: &Path, target: &Path) -> std::io::Result<()> {
+    fs::rename(staged, target)
+}
+
+#[cfg(windows)]
+fn replace_file(staged: &Path, target: &Path) -> std::io::Result<()> {
+    replace_with_retry(
+        || fs::rename(staged, target),
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
+}
+
+// Only settings writers wait. Never delay keyboard callbacks or retry file creation.
+#[cfg(windows)]
+fn replace_with_retry(
+    mut replace: impl FnMut() -> std::io::Result<()>,
+    mut wait: impl FnMut(u64),
+) -> std::io::Result<()> {
+    for delay in [2, 4, 8, 16, 32] {
+        match replace() {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => wait(delay),
+            result => return result,
+        }
+    }
+    replace()
 }
 
 pub fn user_path() -> Result<PathBuf> {
@@ -405,6 +433,99 @@ mod tests {
             assert!(Settings::parse(invalid.as_bytes()).is_err());
         }
         assert!(Settings::parse(&vec![b' '; LIMIT + 1]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn transient_windows_replace_errors_have_a_fixed_budget() {
+        use std::io::Error;
+        let mut errors = [5, 32, 33].into_iter();
+        let mut waits = Vec::new();
+        replace_with_retry(
+            || match errors.next() {
+                Some(code) => Err(Error::from_raw_os_error(code)),
+                None => Ok(()),
+            },
+            |delay| waits.push(delay),
+        )
+        .unwrap();
+        assert_eq!(waits, [2, 4, 8]);
+
+        waits.clear();
+        let denied = || Err(Error::from_raw_os_error(5));
+        let err = replace_with_retry(denied, |delay| waits.push(delay)).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(5));
+        assert_eq!(waits, [2, 4, 8, 16, 32]);
+        let err = replace_with_retry(
+            || Err(Error::from_raw_os_error(3)),
+            |_| panic!("unexpected retry"),
+        )
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(3));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_settings_writer_burst_with_reader() {
+        let dir = std::env::temp_dir().join(format!("keyink-burst-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let mut prefs = Settings::default();
+        prefs.save(&path).unwrap();
+        let running = std::sync::atomic::AtomicBool::new(true);
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                barrier.wait();
+                let mut count = 0;
+                while running.load(std::sync::atomic::Ordering::Acquire) {
+                    if let Ok(bytes) = fs::read(&path) {
+                        assert!(Settings::parse(&bytes).is_ok());
+                        count += 1;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                count
+            });
+            barrier.wait();
+            let written = (0..1000).try_for_each(|i| {
+                prefs.page_size = 1 + (i % 9) as u8;
+                prefs.save(&path)
+            });
+            running.store(false, std::sync::atomic::Ordering::Release);
+            written.unwrap();
+            assert!(reader.join().unwrap() > 0);
+        });
+        assert_eq!(Settings::read(&path), Ok(prefs));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_destination_retains_original_and_cleans_staged_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("keyink-busy-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let original = Settings::default();
+        original.save(&path).unwrap();
+        let next = Settings {
+            page_size: 3,
+            ..original
+        };
+        let lock = File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        assert!(next.save(&path).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(Settings::read(&path), Ok(original));
+        drop(lock);
+        next.save(&path).unwrap();
+        assert_eq!(Settings::read(&path), Ok(next));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
