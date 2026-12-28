@@ -364,7 +364,7 @@ struct SelectionEdit {
     context: Owned,
     epoch: u32,
     ticket: keyink_windows::edits::Edit<engine::Data>,
-    _marker: std::rc::Rc<()>,
+    tail: std::rc::Rc<engine::Batch>,
 }
 
 impl SelectionEdit {
@@ -379,19 +379,29 @@ impl SelectionEdit {
         if queued && keys.inspecting.swap(true, Ordering::AcqRel) {
             return 0;
         }
+        // Drain in admission order under one write cookie. Each apply performs
+        // a fresh focus and permission check. No queue borrow crosses COM.
+        let tail = self.tail.take();
         let mut result = 0;
-        self.ticket.run(Access::Editable, |units, len| {
-            let payload = Write {
-                keys,
-                epoch: self.epoch,
-                units: units.as_ptr(),
-                len,
-            };
-            result = unsafe { apply(self.context.0, cookie, &payload) };
-            result == 3
-        });
+        for ticket in std::iter::once(&self.ticket).chain(&tail) {
+            result = 0;
+            ticket.run(Access::Editable, |units, len| {
+                let payload = Write {
+                    keys,
+                    epoch: self.epoch,
+                    units: units.as_ptr(),
+                    len,
+                };
+                result = unsafe { apply(self.context.0, cookie, &payload) };
+                result == 3
+            });
+            if result != 3 {
+                break;
+            }
+        }
         if queued {
-            if result == 0 && self.epoch == keys.epoch.load(Ordering::Acquire) {
+            let cancel = result == 0 || (result != 3 && !tail.is_empty());
+            if cancel && self.epoch == keys.epoch.load(Ordering::Acquire) {
                 keys.invalidate();
             }
             keys.inspecting.store(false, Ordering::Release);
@@ -407,7 +417,7 @@ pub(in crate::keys) unsafe fn select(
     ctx: This,
     client: u32,
     ticket: keyink_windows::edits::Edit<engine::Data>,
-    marker: std::rc::Rc<()>,
+    marker: std::rc::Rc<engine::Batch>,
 ) -> bool {
     const TF_S_ASYNC: i32 = 0x0004_0300;
     let keys = unsafe { &(*processor).keys };
@@ -421,7 +431,7 @@ pub(in crate::keys) unsafe fn select(
         context: Owned(ctx),
         epoch,
         ticket,
-        _marker: marker,
+        tail: marker,
     };
     let raw = Box::into_raw(Box::new(Request {
         api: &API,
