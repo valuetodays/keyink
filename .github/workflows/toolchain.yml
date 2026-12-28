@@ -1,0 +1,33 @@
+name: KeyInk CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    name: Toolchain (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            host: x86_64-pc-windows-msvc
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify native toolchain and workspace
+        shell: bash
+        env:
+          EXPECTED_HOST: ${{ matrix.host }}
+        run: bash scripts/verify.sh
