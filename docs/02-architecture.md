@@ -36,6 +36,8 @@ P00 先验证 Rust DLL、COM 类工厂、文本服务和语言配置注册、激
 
 ## 4. 词库契约与一致性
 
+[DEC-07 与 DICT](04-dict-research.md) 确定外置 Rime 原表由只读适配器读取，原始文件、派生索引和用户覆盖独立存放。下述格式仅用于自有词库。
+
 建议 v1 源包包含 manifest.toml 和 entries.tsv。清单含 format_version、id、version、schema、source、license 和词条文件摘要。内容摘要用于校验完整性，发布来源单独核实。示例为合成测试数据，列之间为 Tab。
 
 ```text

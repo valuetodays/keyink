@@ -1,0 +1,78 @@
+# DICT · 五笔 86 码表调研及专项计划
+
+2026-12-28 · DEC-07 已确认。首期采用 Rime Wubi86 作为候选基础码表，外置、独立、保持原始字节。DICT-00 已完成初查，正式分发未验收。对应 [P02](03-development-and-acceptance.md)，不阻塞 P00 的合成探针。
+
+## 1. 选择与数据边界
+
+[固定版本原文件](https://github.com/rime/rime-wubi/blob/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml) 同时提供单字、简码、词组、权重和取码信息，适合纯五笔 86。上游内部版本 0.7，Git blob 为 `58d8f794577ebedacb4b7ce71a8b885aca75a8eb`。版本号不能单独标识内容。
+
+- 引擎与基础词库独立安装、选择版本和卸载。仓库只记录来源、契约与合成测试样本。原表不嵌入 DLL，不默认联网获取，不改编码、换行、排序、权重或文件头。用户可离线指定本地原文件。
+- 管理工具只读解析外置源，按内容摘要和索引格式版本生成可删除的本地缓存。原表字段 text、code、weight、stem 分别用于词条、编码、权重和取码。允许可选列缺失，缺少权重不能直接丢弃。权重 2310000000 超过 i32，建议 u64 并检查溢出。简码不能代替全码或 stem。
+- 专业词库、兼容码、个人造词、置顶和屏蔽分层保存。停用覆盖层可恢复基础顺序。映射修正需记录来源和理由，先做可选别名，避免改变首选。原表不套用自有 TSV 列顺序，适配器在读取时转换。
+- 新版本并排安装，预检、构建、验证成功后切换快照，旧会话继续读旧版本。失败保留可用快照。无可用词库时安全透传，在管理端提示导入。禁止静默覆盖用户配置。验收对比导入、更新、回退前后的源文件摘要及用户数据。
+
+## 2. 数据和复算口径
+
+- [rime/rime-wubi / wubi86.dict.yaml](https://github.com/rime/rime-wubi/blob/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml)，提交 `3c3ae84262477f41dadb20aff6bc2b39fa3b38de`。
+- [lxgw/wubi86-super / wubi86_super.dict.yaml](https://github.com/lxgw/wubi86-super/blob/f294471463fd10841fa0d58666bb05333e23ff8a/wubi86_super.dict.yaml)，提交 `f294471463fd10841fa0d58666bb05333e23ff8a`。
+- [limaofu/cof86 / cof86_base.dict.yaml](https://github.com/limaofu/cof86/blob/b6377f5a0a437fbe8ffaad4443ece17ef9e8f29e/cof86_base.dict.yaml)，提交 `b6377f5a0a437fbe8ffaad4443ece17ef9e8f29e`。
+
+依据[教育部公布的字表规模](https://www.moe.gov.cn/jyb_xwfb/s5147/201308/t20130828_156423.html)，用 [iDvel 无字频字表](https://github.com/iDvel/The-Table-of-General-Standard-Chinese-Characters) 首列按首次出现去重分级，对照 [mozillazg 码点表](https://github.com/mozillazg/pinyin-data/blob/master/kMandarin_8105.txt) 行首 U+ 码点。两集合均为 8,105 字，差集为空。对应 Git blob 依次为 `c4da1a707306582e530a1448a4129b01e47de42f`、`23f862eb08eb25b3e7a34ef4592f743fb016641d`。
+
+本轮通过 GitHub 读取文件并用 JavaScript 复算。按行去首尾空白、按 Tab 取前两列，编码须匹配 `^[a-y]{1,4}$`。文字必须全部满足 Unicode Unified_Ideograph 属性，按码点计长。单字、单字与编码对、至少两字的词语分别去重。统计不含符号、混合文本和特殊编码，不代表所有源行。分级按 3500、3000、1605 切分。
+
+| 文件 | 单字 | 字码对 | 词组 | 一级 | 二级 | 三级 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rime | 70,377 | 75,019 | 61,194 | 3,500 | 3,000 | 1,605 |
+| Super | 92,852 | 97,016 | 0 | 3,500 | 3,000 | 1,605 |
+| Cof86 base | 26,186 | 30,814 | 0 | 3,500 | 2,997 | 1,409 |
+
+Rime 合计 131,571 个不同单字和词语。规范字覆盖 8,105/8,105，均至少有一个三或四位编码。Cof86 仅测基础文件，未计其他扩展包。覆盖不保证正确，也未验证微软五笔候选顺序。
+
+## 3. 差异清单
+
+按每字的去重编码集合比较 Rime 和 Super。8,092 字完全相同，6 字部分重合，7 字没有共同编码。两者存在共同上游，一致率 99.84% 不能当作正确率。
+
+| 字 | Rime | Super |
+| --- | --- | --- |
+| 臼 | vth、vthg | vth |
+| 囱 | tlqi | tlti |
+| 窗 | pwt、pwtq | pwt、pwtt |
+| 彧 | akge、gkgy | akge |
+| 蔻 | apfl | apfc |
+| 靥 | dddl | dddd |
+| 墼 | gjff | lbmf |
+| 盥 | qgi、qgil | qgi、wfil |
+| 𡎚 | fyna | frna |
+| 𬴃 | cdhk | cdhd |
+| 𬶏 | qgdb | qgqb |
+| 鹲 | apfg、apgg | apgg |
+| 亹 | yvmg、ywfg | ywfg |
+
+[上游讨论 #13](https://github.com/rime/rime-wubi/issues/13) 提到“蔻”改用 apfl 以避开“劳动”apfc。须同时验证单字可达性与词组首选。其余差异逐项查证，不批量改码。
+
+## 4. 许可与来源
+
+[Rime 许可证](https://github.com/rime/rime-wubi/blob/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/LICENSE) 为 LGPL v3。[Debian 发行记录](https://packages.debian.org/trixie/rime-data-wubi) 和[版权文件](https://metadata.ftp-master.debian.org/changelogs/main/r/rime-wubi/rime-wubi_0.0~git20231025.152a0d3-1_copyright) 明列码表。对应上游 152a0d3 与本次候选文件的 Git blob 相同。文件头提及极点、Google 词频等来源，仍需核查历史授权。发行先例不构成对本项目的授权保证。
+
+KeyInk 自有代码沿用 Apache-2.0。第三方文件独立管理。发布原表、转换数据或预编译索引前，分别复核来源、许可适用范围、版权声明、许可证文本、修改记录与对应源数据获取方式。未通过则不随包分发。外置也须遵守适用条款。
+
+[Super](https://github.com/lxgw/wubi86-super) 提示扩展区可能混有 98 码，和 [CNMan](https://github.com/CNMan/UnicodeCJK-WuBi) 均未确认独立数据许可。[Cof86](https://github.com/limaofu/cof86) 与 [gopherlib/wubi](https://github.com/gopherlib/wubi) 的仓库 MIT 标识不能代替上游数据核查。其他来源仅作研究参考。
+
+## 5. 专项验收
+
+| 编号 | 产出与通过条件 | 状态 |
+| --- | --- | --- |
+| DICT-00 | 来源、许可初查和候选决策留档 | 初查完成 |
+| DICT-01 | 来源清单固定提交、blob、字节数与 SHA-256，篡改、缺失检测通过 | 待实施 |
+| DICT-02 | Rust 只读解析器，覆盖 BOM、注释、可选列、溢出、坏行号和无损读取 | 待实施 |
+| DICT-03 | 固定 Unicode 版本，自动复算三级覆盖及缺字表，对比本文基线 | 手工复算，待工程化 |
+| DICT-04 | 分类全码、简码、取码与多码字，验证一级简码及反向索引 | 待实施 |
+| DICT-05 | 13 字逐项记录证据、兼容别名与首选回归 | 待实施 |
+| DICT-06 | 对 61,194 词按长度及 stem 复算，列出多解、例外、不可推导项 | 待实施 |
+| DICT-07 | 统计重码分布和候选顺序，验证同权稳定、覆盖可撤销 | 待实施 |
+| DICT-08 | Windows 微软五笔同序列对照，记录版本、设置及差异 | 待实机 |
+| DICT-09 | 对比索引体积、冷加载、查询分位、内存，实测损坏恢复和原表不变 | 待实施 |
+| DICT-10 | 归档许可清单、独立包版本、离线安装与升级回退证据，决定分发范围 | 待实施 |
+
+DICT-01 至 04 建立解析基线后可并行研究差异与词组。常规 CI 使用合成数据。完整数据验证单列受测摘要和结果，未提供原表时标未测。每次候选升级重新比对计数、缺字、差异及许可，保留旧基线。
