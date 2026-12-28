@@ -528,6 +528,30 @@ public static class ProbeCheck {
         }
         try {
             State();
+            if (settingsCase == 6 || settingsCase == 7) {
+                bool expectAuto = settingsCase == 6;
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                do {
+                    int before = ctx.Writes;
+                    foreach (char key in "QVLF") {
+                        press(key);
+                    }
+                    bool committed = ctx.Writes != before;
+                    if (!committed) {
+                        Panel(ctx, true);
+                        press(27);
+                    } else {
+                        Check(ctx.Writes == before + 1 && ctx.Written.EndsWith("急转"),
+                            "reload host commit");
+                    }
+                    Panel(ctx, false);
+                    if (committed == expectAuto) {
+                        return;
+                    }
+                    System.Threading.Thread.Sleep(15);
+                } while (elapsed.ElapsedMilliseconds < 10000);
+                throw new InvalidOperationException("reload host timeout");
+            }
             if (settingsCase == 5) {
                 void Replace(string json, bool valid) {
                     var path = System.IO.Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),
@@ -1225,7 +1249,15 @@ public static class ProbeCheck {
         RunProcessors(path, null);
     }
 
+    public static void RunReloadHosts(string path) {
+        RunProcessors(path, null, true);
+    }
+
     public static void RunProcessors(string path, Action<int> replace) {
+        RunProcessors(path, replace, false);
+    }
+
+    private static void RunProcessors(string path, Action<int> replace, bool reload) {
         IntPtr module = NativeLibrary.Load(path);
         var unload = Marshal.GetDelegateForFunctionPointer<CanUnload>(
             NativeLibrary.GetExport(module, "DllCanUnloadNow"));
@@ -1287,10 +1319,28 @@ public static class ProbeCheck {
         for (int i = 0; i < objects.Length; i++) {
             Replay(managers[i], null, false, null, replace == null ? "急转" : versions[i], null);
         }
+        void VerifyReload(int count, int mode) {
+            try {
+                settingsCase = mode;
+                for (int i = 0; i < count; i++) {
+                    Replay(managers[i], null, false, null, "急转", null);
+                }
+            } finally {
+                settingsCase = 0;
+            }
+        }
+        if (reload) {
+            Pause("manual");
+            VerifyReload(4, 6);
+        }
         for (int i = objects.Length - 1; i > 0; i--) {
             Close(i);
         }
         Check(unload() == 1, "remaining processor");
+        if (reload) {
+            Pause("survivor");
+            VerifyReload(1, 7);
+        }
         Replay(managers[0], null, false, null, "急转", null);
         Close(0);
         Check(unload() == 0, "host cleanup");

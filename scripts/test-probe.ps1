@@ -66,7 +66,7 @@ try {
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
             Assert-TrialCheck 'OK'
             if ($profile -eq 'release') {
-                & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2
+                & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2 -CheckReload
             }
             # Keep the old processors alive while later activations see different files.
             [ProbeCheck]::RunProcessors($copy, [Action[int]]{
