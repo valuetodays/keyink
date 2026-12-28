@@ -474,6 +474,87 @@ public static class ProbeCheck {
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern short VkKeyScanW(ushort ch);
 
+    // Benchmarks only use the isolated child's STA and synthetic context.
+    private static void MeasureReload(Func<bool> enabled, Action<uint> press, Action clear) {
+        long Ticks() => System.Diagnostics.Stopwatch.GetTimestamp();
+        void Report(string line) {
+            Console.WriteLine(line);
+            Console.Out.Flush();
+        }
+        void Keys(string stage) {
+            clear();
+            var samples = new long[250];
+            for (int i = -25; i < samples.Length; i++) {
+                long start = Ticks();
+                press(81);
+                long end = Ticks();
+                press(27);
+                if (i >= 0) {
+                    samples[i] = end - start;
+                }
+            }
+            Array.Sort(samples);
+            long Us(int index) => (long)Math.Round(samples[index] * 1000000.0 /
+                System.Diagnostics.Stopwatch.Frequency);
+            Report($"keys={stage} n=250 us_p50={Us(124)} p95={Us(237)} p99={Us(247)} max={Us(249)}");
+        }
+        Check(!enabled(), "reload initial");
+        Keys("before");
+        Check(!enabled(), "reload baseline");
+        for (;;) {
+            string command = Console.ReadLine();
+            if (command == "end") {
+                Check(!enabled(), "reload final");
+                Keys("after");
+                return;
+            }
+            if (command == "invalid") {
+                var hold = System.Diagnostics.Stopwatch.StartNew();
+                do {
+                    Check(!enabled(), "reload lost last valid value");
+                    System.Threading.Thread.Sleep(5);
+                } while (hold.ElapsedMilliseconds < 250);
+                Report("retained");
+                continue;
+            }
+            Check(command == "on" || command == "off", "reload control");
+            bool desired = command == "on";
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            while (enabled() != desired) {
+                Check(timeout.ElapsedMilliseconds < 5000, "reload propagation timeout");
+                System.Threading.Thread.Sleep(1);
+            }
+            Report(Ticks().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    public static void RunReloadBench(string path) {
+        var service = new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520");
+        void RunAndUnload() {
+            RunAutomatic(path, service, "急转");
+            Check(System.Threading.SpinWait.SpinUntil(() => GetModuleHandleW(path) == IntPtr.Zero,
+                10000), "reload module still loaded");
+        }
+        void Pause(string stage) {
+            Console.WriteLine(stage);
+            Console.Out.Flush();
+            Check(Console.ReadLine() == "go", "reload stage");
+        }
+        RunAndUnload();
+        Pause("unloaded");
+        try {
+            settingsCase = 8;
+            RunAndUnload();
+        } finally {
+            settingsCase = 0;
+        }
+        Pause("cycles-start");
+        for (int i = 0; i < 20; i++) {
+            RunAndUnload();
+        }
+        Pause("cycles-end");
+    }
+
     private static void KeyboardReplay(Context ctx, IntPtr ptr, IntPtr sink, Action<uint> press) {
         var saved = new byte[256];
         Check(GetKeyboardState(saved), "save keyboard");
@@ -528,6 +609,18 @@ public static class ProbeCheck {
         }
         try {
             State();
+            if (settingsCase == 8) {
+                bool Enabled() {
+                    State(17);
+                    Check(test(sink, ptr, (UIntPtr)190, IntPtr.Zero, out int eaten) == 0
+                        && (eaten == 0 || eaten == 1), "reload prediction");
+                    return eaten == 1;
+                }
+                MeasureReload(Enabled, press, () => State());
+                Check(ctx.Writes == 0, "reload benchmark wrote text");
+                Panel(ctx, false);
+                return;
+            }
             if (settingsCase == 6 || settingsCase == 7) {
                 bool expectAuto = settingsCase == 6;
                 var elapsed = System.Diagnostics.Stopwatch.StartNew();

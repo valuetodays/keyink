@@ -150,3 +150,7 @@ Windows 下运行 `cargo test --locked -p keyink-preferences`，release 另加 `
 ### 可重放验收
 
 在 Windows x64 运行 `bash scripts/verify.sh`。仅测试构建导出配置变更与拒绝计数，正式 DLL 必须不存在。临时目录中按 QV，原子替换为手动确认，等待发布后继续 LF，旧组合仍自动提交。再次输入则需手动提交。写入非法页大小应继续手动确认。等待宿主写入期间恢复自动提交，验证没有重复或遗漏，切至英文后再改配置并验证语言保持。释放后检查模块卸载。Release 另用 measure-hosts.ps1 的 -CheckReload 选项隔离两个子进程，每个进程四个处理器。全部确认手动提交后，父进程原子替换配置，逐个处理器验证自动提交。各释放三个后再切回手动，验证剩余实例仍可更新。通过重复合成输入观察生效，超时视为失败，不将等待间隔当作传播延迟。真实桌面软件与时延待实机验证。
+
+## P04.06 热更新性能与稳定性
+
+[PR #61](https://github.com/valuetodays/keyink/pull/61) 合并至 `4f8349a05883520450656a4a5c73797c75819259`。[Main CI #185](https://github.com/valuetodays/keyink/actions/runs/52328814638) Windows 129 次、Ubuntu 112 次 Rust 测试通过。两进程各四处理器更新及释放后存活者回放通过。[专项基线与复现](10-p04-reload-benchmark.md) 单独记录传播、资源和调用耗时。
