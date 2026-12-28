@@ -82,6 +82,18 @@ struct Registration {
             && absent(HKEY_LOCAL_MACHINE, tip) && absent(HKEY_CURRENT_USER, tip),
             "existing or residual probe registration");
     }
+    void verify_conflict() {
+        // A second transaction must leave the first one's installation intact.
+        Registration other;
+        bool refused = false;
+        try {
+            other.clean_state();
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        require(refused && other.remove(), "existing registration was not protected");
+        readback();
+    }
     void readback() {
         ComPtr<ITfTextInputProcessor> processor;
         check(CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER,
@@ -166,6 +178,8 @@ void run() {
         try {
             test.install(dll, fault);
             test.install(dll, 0);
+            test.verify_conflict();
+            std::puts("registration conflict=refused original=readable");
         } catch (const Injected&) {
             injected = true;
         }

@@ -81,5 +81,5 @@ Windows 托管 runner 单独执行 scripts/verify-registration.ps1。日常 veri
 
 1. 核对探针 CLSID 在合并视图和机器视图不存在，同时检查机器及当前用户的 TIP 项。冲突或读取错误即停止，不接管其他注册。
 2. 在机器 COM 视图创建 Apartment 服务，依次调用 [Register](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-register)、[RegisterCategory](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcategorymgr-registercategory)、[AddLanguageProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-addlanguageprofile)。简体中文 0x0804，测试配置 FD70DC31-FB3A-454E-AB9E-57A3076E4BBE。不启用或设为默认。
-3. 逐个完成点注入异常，逆序移除已完成的配置、类别、服务和本次创建的 COM 键。正常流程用 CoCreateInstance 请求 ITfTextInputProcessor，核对类别和描述。重复安装只做同事务读回。每轮执行两次清理并查残留，正常流程重新安装复测。
+3. 逐个完成点注入异常，逆序移除已完成的配置、类别、服务和本次创建的 COM 键。正常流程用 CoCreateInstance 请求 ITfTextInputProcessor，核对类别和描述。重复安装只做同事务读回。另建事务验证冲突预检拒绝，并再次核对原注册可读。每轮执行两次清理并查残留，正常流程重新安装复测。
 4. 预期四个异常检查点及两轮正常均成功。失败保留日志并销毁临时 runner。回退撤销本批变更。进程强杀、跨进程接管、安装包、语言切换、真实桌面激活和 Win + Space 暂未验证。
