@@ -30,6 +30,7 @@ cargo fmt --all -- --check
 cargo clippy "${scope[@]}" --all-targets --locked -- -D warnings
 cargo build "${scope[@]}" --locked
 cargo test "${scope[@]}" --locked
+cargo test --locked -p keyink-core --example audit_coverage
 if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
     pwsh -STA -NoProfile -NonInteractive -File scripts/test-probe.ps1
 fi
