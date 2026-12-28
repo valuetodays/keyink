@@ -191,6 +191,12 @@ try {
         $now = Get-ReloadResources $children[$i]
         Write-Host "P04.06 host=$i unloads=20 handles=$($before[$i].Handles)->$($now.Handles) threads=$($before[$i].Threads)->$($now.Threads) private_kib=$($before[$i].Private)->$($now.Private)"
     }
+    # Keep both CLR processes alive without a loaded DLL for a second snapshot.
+    Start-Sleep -Seconds 30
+    foreach ($i in 0..1) {
+        $now = Get-ReloadResources $children[$i]
+        Write-Host "P04.06 host=$i settled_s=30 handles=$($now.Handles) threads=$($now.Threads) private_kib=$($now.Private)"
+    }
     Send-ReloadCommand 'go'
     foreach ($proc in $children) {
         if (-not $proc.WaitForExit(15000) -or $proc.ExitCode -ne 0) {
