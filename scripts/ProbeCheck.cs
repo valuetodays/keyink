@@ -467,7 +467,7 @@ public static class ProbeCheck {
         return bounds;
     }
 
-    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic) {
+    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
@@ -489,6 +489,43 @@ public static class ProbeCheck {
                 parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             SetFocus(ctx.Window);
             Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
+            if (publish != null) {
+                var testUp = Slot<KeyCall>(sink, 5);
+                var up = Slot<KeyCall>(sink, 7);
+                string host = "";
+                void ReadBack(string expected, int writes) {
+                    var actual = new System.Text.StringBuilder(32);
+                    Check(ctx.Writes == writes && GetWindowTextW(ctx.Window, actual, 32) == expected.Length
+                        && actual.ToString() == expected, "first-key edit readback");
+                    Panel(ctx, false);
+                }
+                foreach (char key in "QVLFQ") {
+                    var vk = (UIntPtr)(uint)key;
+                    Check(test(sink, ptr, vk, IntPtr.Zero, out int prediction) == 0
+                        && prediction == 0, "pending prediction");
+                    if (host.Length == 4) {
+                        publish();
+                    }
+                    Check(down(sink, ptr, vk, IntPtr.Zero, out int eaten) == 0
+                        && eaten == 0, "pending down");
+                    char letter = char.ToLowerInvariant(key);
+                    SendMessageW(ctx.Window, 0x0102, (IntPtr)(int)letter, (IntPtr)1);
+                    host += letter;
+                    Check(testUp(sink, ptr, vk, IntPtr.Zero, out int predictedUp) == 0
+                        && predictedUp == 0 && up(sink, ptr, vk, IntPtr.Zero, out int released) == 0
+                        && released == 0, "pending up");
+                    ReadBack(host, 0);
+                }
+                foreach (char key in "VLF ") {
+                    Press(key);
+                }
+                ReadBack("qvlfq尾", 1);
+                foreach (char key in "QVLF ") {
+                    Press(key);
+                }
+                ReadBack("qvlfq尾键墨", 2);
+                return;
+            }
             if (automatic != null) {
                 if (automatic.Length == 0) {
                     Check(test(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int predicted) == 0
@@ -793,7 +830,7 @@ public static class ProbeCheck {
         }
     }
 
-    private static void ExerciseProcessor(GetClass get, CanUnload unload, Guid clsid, IntPtr module, byte[] snapshot, bool extended, string automatic) {
+    private static void ExerciseProcessor(GetClass get, CanUnload unload, Guid clsid, IntPtr module, byte[] snapshot, bool extended, string automatic, Action releaseGate) {
         Guid factoryId = new Guid("00000001-0000-0000-C000-000000000046");
         Guid tip = new Guid("AA80E7F7-2021-11D2-93E0-0060B067B86E");
         Guid unknown = new Guid("00000000-0000-0000-C000-000000000046");
@@ -834,18 +871,31 @@ public static class ProbeCheck {
                     Check(key(test.Current, IntPtr.Zero, (UIntPtr)65, IntPtr.Zero, out int eaten) == 0
                         && eaten == 0, "unknown context consumed");
                 }
+                Action publish = null;
                 if (automatic != null) {
                     var status = Marshal.GetDelegateForFunctionPointer<SnapshotStatus>(
                         NativeLibrary.GetExport(module, "KeyInkSnapshotStatus"));
-                    Check(System.Threading.SpinWait.SpinUntil(() => status(obj) != 0, 10000),
-                        "automatic load timed out");
-                    Check(status(obj) == (automatic.Length == 0 ? -1 : 1), "automatic status");
+                    void WaitReady() {
+                        Check(System.Threading.SpinWait.SpinUntil(() => status(obj) != 0, 10000),
+                            "automatic load timed out");
+                        Check(status(obj) == (automatic.Length == 0 ? -1 : 1), "automatic status");
+                    }
+                    if (releaseGate == null) {
+                        WaitReady();
+                    } else {
+                        Check(status(obj) == 0, "expected pending activation");
+                        publish = () => {
+                            Check(status(obj) == 0, "early publication");
+                            releaseGate();
+                            WaitReady();
+                        };
+                    }
                 }
                 CheckAccess(test);
                 Replay(test, snapshot, extended, () => {
                     Check(stop(obj) == 0 && test.Current == IntPtr.Zero && unload() == 1, "stop pending");
                     Check(start(obj, manager, client) == 0, "restart with pending request");
-                }, automatic);
+                }, automatic, publish);
                 test.FailOnce = true;
                 Check(stop(obj) < 0 && test.Current != IntPtr.Zero && unload() == 1, "retain on failure");
             }
@@ -879,7 +929,15 @@ public static class ProbeCheck {
         RunCase(path, service, snapshot, extended, null);
     }
 
-    private static void RunCase(string path, Guid service, byte[] snapshot, bool extended, string automatic) {
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate void ReleaseGate();
+
+    public static void RunFirstKey(string path, Guid service) {
+        RunCase(path, service, null, false, "键墨", true);
+    }
+
+    private static void RunCase(string path, Guid service, byte[] snapshot, bool extended,
+        string automatic, bool gated = false) {
         IntPtr module = NativeLibrary.Load(path);
         try {
             var unload = Marshal.GetDelegateForFunctionPointer<CanUnload>(
@@ -908,7 +966,18 @@ public static class ProbeCheck {
                 Check(!NativeLibrary.TryGetExport(module, "KeyInkProbeSink", out _), "probe export");
             }
             Exercise(getClass, unload, service);
-            ExerciseProcessor(getClass, unload, service, module, snapshot, extended, automatic);
+            Check(NativeLibrary.TryGetExport(module, "KeyInkTestPublish", out var address) == gated,
+                "test gate isolation");
+            Action releaseGate = null;
+            if (gated) {
+                var gate = Marshal.GetDelegateForFunctionPointer<ReleaseGate>(address);
+                releaseGate = () => gate();
+            }
+            try {
+                ExerciseProcessor(getClass, unload, service, module, snapshot, extended, automatic, releaseGate);
+            } finally {
+                releaseGate?.Invoke();
+            }
             if (unload() != 0) {
                 throw new InvalidOperationException("Request leaked a reference");
             }

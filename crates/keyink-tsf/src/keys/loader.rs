@@ -73,7 +73,27 @@ unsafe extern "system" fn load(instance: Handle, arg: Handle) {
     }
 }
 
+// Only compiled by the isolated first-key replay. Never wait on the STA.
+#[cfg(keyink_test_gate)]
+static PUBLISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(keyink_test_gate)]
+#[unsafe(no_mangle)]
+pub extern "system" fn KeyInkTestPublish() {
+    PUBLISH.store(true, Ordering::Release);
+}
+
 fn discover(module: Handle) -> Option<Arc<Data>> {
+    #[cfg(keyink_test_gate)]
+    {
+        let start = std::time::Instant::now();
+        while !PUBLISH.load(Ordering::Acquire) {
+            if start.elapsed() >= std::time::Duration::from_secs(15) {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
     let mut path = vec![0u16; 32768];
     // SAFETY: the module reference is live; capacity is measured in UTF-16.
     let n = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
