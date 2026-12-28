@@ -95,6 +95,10 @@ pub(super) struct Tap {
 }
 
 impl Tap {
+    pub(super) fn active(&self) -> bool {
+        self.right.is_some()
+    }
+
     pub(super) fn interrupt(&mut self) {
         self.right = None;
     }

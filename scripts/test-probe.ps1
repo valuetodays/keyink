@@ -66,7 +66,7 @@ try {
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
             Assert-TrialCheck 'OK'
             if ($profile -eq 'release') {
-                & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2
+                & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2 -CheckReload
             }
             # Keep the old processors alive while later activations see different files.
             [ProbeCheck]::RunProcessors($copy, [Action[int]]{
@@ -140,6 +140,13 @@ try {
             $gated = Join-Path $target $profile
             Write-TestSnapshot (Join-Path $gated 'keyink-base.snapshot') "keyink-v1`nqvlf`t键墨`nvlf`t尾`n"
             [ProbeCheck]::RunFirstKey((Join-Path $gated 'keyink_tsf.dll'), $service)
+            try {
+                [IO.File]::WriteAllText($settingsFile, '{"settings.version":2}')
+                [ProbeCheck]::RunSettings((Join-Path $gated 'keyink_tsf.dll'), $service, 5)
+                Write-Output "P04.05 profile=$profile reload pinned/next/invalid/queued/recovery/language OK"
+            } finally {
+                [IO.File]::WriteAllText($settingsFile, $savedSettings)
+            }
             & (Join-Path $PSScriptRoot 'test-loader-lifetime.ps1') -Dll (Join-Path $gated 'keyink_tsf.dll') -Build $profile
             Write-Output "P03.07E profile=$profile pending/boundary/suffix/complete OK"
             Write-Output "P03.07A profile=$profile missing/base/active/digest-fallback/malformed/oversize OK"

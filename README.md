@@ -6,7 +6,7 @@ KeyInk (键墨输入法) — A lightweight, extensible, open-source Wubi input m
 
 当前开展 [P04 候选窗与用户设置研发](docs/09-p04-settings.md)，P00 桌面实机验收暂缓，尚无可安装版本。安装 rustup 和本机链接工具后（Windows x64 MSVC 还需 PowerShell 7），可通过 Git Bash 或 Bash 运行 `bash scripts/verify.sh`。
 
-Windows 用户可双击试用目录中的 `keyink-preferences.exe` 打开图形设置。可按中文或点分键名搜索，输入 `@modified` 查看非默认项，也可导入或导出 JSON。外观菜单支持字体、字号、主题、三种颜色、圆角、内边距与实时示例预览。开发环境可单独执行 `cargo run --locked -p keyink-preferences`，无需注册输入法或下载词库。
+Windows 用户可双击试用目录中的 `keyink-preferences.exe` 打开图形设置。可按中文或点分键名搜索，输入 `@modified` 查看非默认项，也可导入或导出 JSON。外观菜单支持字体、字号、主题、三种颜色、圆角、内边距与实时示例预览。保存后后台刷新，已开始的编码继续沿用原设置。开发环境可单独执行 `cargo run --locked -p keyink-preferences`，无需注册输入法或下载词库。
 
 - [产品规划](docs/01-product-plan.md)
 - [技术架构设计](docs/02-architecture.md)

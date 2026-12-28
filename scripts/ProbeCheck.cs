@@ -528,6 +528,85 @@ public static class ProbeCheck {
         }
         try {
             State();
+            if (settingsCase == 6 || settingsCase == 7) {
+                bool expectAuto = settingsCase == 6;
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                do {
+                    int before = ctx.Writes;
+                    foreach (char key in "QVLF") {
+                        press(key);
+                    }
+                    bool committed = ctx.Writes != before;
+                    if (!committed) {
+                        Panel(ctx, true);
+                        press(27);
+                    } else {
+                        Check(ctx.Writes == before + 1 && ctx.Written.EndsWith("急转"),
+                            "reload host commit");
+                    }
+                    Panel(ctx, false);
+                    if (committed == expectAuto) {
+                        return;
+                    }
+                    System.Threading.Thread.Sleep(15);
+                } while (elapsed.ElapsedMilliseconds < 10000);
+                throw new InvalidOperationException("reload host timeout");
+            }
+            if (settingsCase == 5) {
+                void Replace(string json, bool valid) {
+                    var path = System.IO.Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),
+                        "KeyInk", "settings.json");
+                    var temp = path + ".new";
+                    var counter = valid ? changed : rejected;
+                    uint before = counter();
+                    System.IO.File.WriteAllText(temp, json);
+                    System.IO.File.Move(temp, path, true);
+                    Check(System.Threading.SpinWait.SpinUntil(() => counter() != before, 10000),
+                        "reload publication");
+                }
+                void TypeWord() {
+                    foreach (char key in "QVLF") {
+                        press(key);
+                    }
+                }
+                const string manual = "{\"settings.version\":2,\"input.autoCommitUnique\":false}";
+                const string auto = "{\"settings.version\":2,\"input.autoCommitUnique\":true}";
+                press(81);
+                press(86);
+                Replace(manual, true);
+                press(76);
+                press(70);
+                Check(ctx.Writes == 1 && ctx.Written == "键墨", "reload pinned original");
+                Panel(ctx, false);
+                TypeWord();
+                Panel(ctx, true);
+                Check(ctx.Writes == 1, "reload next manual");
+                press(32);
+                Replace("{\"settings.version\":2,\"candidate.pageSize\":0}", false);
+                TypeWord();
+                Panel(ctx, true);
+                Check(ctx.Writes == 2, "reload keep last good");
+                ctx.QueueWrite = true;
+                press(32);
+                Check(ctx.Retained != IntPtr.Zero, "reload queued");
+                Replace(auto, true);
+                ctx.CompleteWrite();
+                ctx.QueueWrite = false;
+                TypeWord();
+                Panel(ctx, false);
+                Check(ctx.Writes == 4 && ctx.Written == "键墨键墨键墨键墨", "reload recovery");
+                Begin();
+                End(true);
+                Replace(manual, true);
+                Pass(81, "reload preserves English");
+                Begin();
+                End(true);
+                TypeWord();
+                Panel(ctx, true);
+                press(27);
+                Panel(ctx, false);
+                return;
+            }
             if (settingsCase == 4) {
                 Mark('.', false);
                 foreach (char key in "AAAAQ") {
@@ -1170,7 +1249,15 @@ public static class ProbeCheck {
         RunProcessors(path, null);
     }
 
+    public static void RunReloadHosts(string path) {
+        RunProcessors(path, null, true);
+    }
+
     public static void RunProcessors(string path, Action<int> replace) {
+        RunProcessors(path, replace, false);
+    }
+
+    private static void RunProcessors(string path, Action<int> replace, bool reload) {
         IntPtr module = NativeLibrary.Load(path);
         var unload = Marshal.GetDelegateForFunctionPointer<CanUnload>(
             NativeLibrary.GetExport(module, "DllCanUnloadNow"));
@@ -1232,10 +1319,28 @@ public static class ProbeCheck {
         for (int i = 0; i < objects.Length; i++) {
             Replay(managers[i], null, false, null, replace == null ? "急转" : versions[i], null);
         }
+        void VerifyReload(int count, int mode) {
+            try {
+                settingsCase = mode;
+                for (int i = 0; i < count; i++) {
+                    Replay(managers[i], null, false, null, "急转", null);
+                }
+            } finally {
+                settingsCase = 0;
+            }
+        }
+        if (reload) {
+            Pause("manual");
+            VerifyReload(4, 6);
+        }
         for (int i = objects.Length - 1; i > 0; i--) {
             Close(i);
         }
         Check(unload() == 1, "remaining processor");
+        if (reload) {
+            Pause("survivor");
+            VerifyReload(1, 7);
+        }
         Replay(managers[0], null, false, null, "急转", null);
         Close(0);
         Check(unload() == 0, "host cleanup");
@@ -1247,12 +1352,24 @@ public static class ProbeCheck {
 
     [ThreadStatic]
     private static int settingsCase;
+    [ThreadStatic]
+    private static Counter changed;
+    [ThreadStatic]
+    private static Counter rejected;
 
     public static void RunSettings(string path, Guid service, int mode) {
         try {
             settingsCase = mode;
-            RunAutomatic(path, service, "急转");
+            if (mode == 5) {
+                RunCase(path, service, null, false, "键墨", true);
+                Check(System.Threading.SpinWait.SpinUntil(() => GetModuleHandleW(path) == IntPtr.Zero,
+                    10000), "reload watcher pinned DLL after release");
+            } else {
+                RunAutomatic(path, service, "急转");
+            }
         } finally {
+            changed = null;
+            rejected = null;
             settingsCase = 0;
         }
     }
@@ -1436,10 +1553,20 @@ public static class ProbeCheck {
                 "test gate isolation");
             Check(NativeLibrary.TryGetExport(module, "KeyInkTestStarted", out _) == gated,
                 "worker counter isolation");
+            Check(NativeLibrary.TryGetExport(module, "KeyInkTestChanges", out var changes) == gated,
+                "reload change export isolation");
+            Check(NativeLibrary.TryGetExport(module, "KeyInkTestRejects", out var rejects) == gated,
+                "reload rejection export isolation");
             Action releaseGate = null;
             if (gated) {
                 var gate = Marshal.GetDelegateForFunctionPointer<ReleaseGate>(address);
-                releaseGate = () => gate();
+                if (settingsCase == 5) {
+                    changed = Marshal.GetDelegateForFunctionPointer<Counter>(changes);
+                    rejected = Marshal.GetDelegateForFunctionPointer<Counter>(rejects);
+                    gate();
+                } else {
+                    releaseGate = () => gate();
+                }
             }
             try {
                 ExerciseProcessor(getClass, unload, service, module, snapshot, extended, automatic, releaseGate);

@@ -90,6 +90,42 @@ impl Engine {
         Some(driver)
     }
 
+    // Called only on prediction, never between a successful Test and its Down.
+    fn refresh_settings(&mut self, keys: &Keys) {
+        if self.driver.code_len() != 0
+            || self.pending.upgrade().is_some()
+            || self.predicted_mark.is_some()
+            || self.tap.active()
+        {
+            return;
+        }
+        let Some(next) = keys.preferences().filter(|s| *s != self.settings) else {
+            return;
+        };
+        let marks = match (self.settings.chinese_punctuation, next.chinese_punctuation) {
+            (false, true) => Marks::Chinese,
+            (true, false) => Marks::Ascii,
+            _ => self.marks,
+        };
+        let Some(driver) = Self::driver(&self.data, next, marks) else {
+            return;
+        };
+        let Some((_, focus)) = &mut self.document else {
+            return;
+        };
+        let english = self.driver.english();
+        *focus = driver.focus(Access::Editable);
+        if english {
+            driver.press(focus, Key::ShiftTap);
+        }
+        if next.remember_language_per_app && !self.settings.remember_language_per_app {
+            ENGLISH.store(english, Ordering::Relaxed);
+        }
+        self.driver = driver;
+        self.settings = next;
+        self.marks = marks;
+    }
+
     fn advance(&mut self) -> bool {
         let Some((_, focus)) = &mut self.document else {
             return false;
@@ -200,6 +236,9 @@ impl Engine {
         if keys.epoch.load(Ordering::Acquire) != epoch {
             self.reset();
             return false;
+        }
+        if matches!(stroke.phase, Phase::Test) {
+            self.refresh_settings(keys);
         }
         let prediction = self.predicted_mark.take();
         let pending = self.pending.upgrade();

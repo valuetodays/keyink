@@ -1,6 +1,7 @@
-//! One background read per unbound processor. No COM or HWND crosses threads.
+//! Background snapshot load and shared preference updates. No COM or HWND crosses threads.
+mod watch;
 use super::engine::{Data, Engine};
-use keyink_windows::settings::{Settings, user_path};
+use keyink_windows::settings::Settings;
 use sha2::{Digest, Sha256};
 use std::ffi::{OsString, c_void};
 use std::fs::File;
@@ -12,7 +13,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-type Loaded = (Arc<Data>, Settings);
+type Loaded = (Arc<Data>, Settings, Option<Arc<watch::Feed>>);
 pub(super) type Slot = Arc<OnceLock<Option<Loaded>>>;
 type Handle = *mut c_void;
 type Callback = unsafe extern "system" fn(Handle, Handle);
@@ -68,11 +69,22 @@ unsafe extern "system" fn load(instance: Handle, arg: Handle) {
     // is process-wide. Windows releases it only after our last instruction.
     let job = unsafe { Box::from_raw(arg.cast::<Job>()) };
     unsafe { FreeLibraryWhenCallbackReturns(instance, job.module) };
-    let result = std::panic::catch_unwind(|| discover(job.module)).unwrap_or(None);
-    let ready = result.is_some();
-    if job.output.set(result).is_ok() && ready {
-        READY.fetch_add(1, Ordering::Release);
-    }
+    let _ = std::panic::catch_unwind(|| {
+        let Some(data) = discover(job.module) else {
+            let _ = job.output.set(None);
+            return;
+        };
+        let (settings, feed, watch) = watch::connect();
+        if job.output.set(Some((data, settings, feed))).is_ok() {
+            READY.fetch_add(1, Ordering::Release);
+        }
+        // Release our Slot before waiting. Only live processors may keep the feed alive.
+        drop(job);
+        if let Some(watch) = watch {
+            // SAFETY: callback instance and module pin cover the complete wait loop.
+            unsafe { watch.run(instance) };
+        }
+    });
 }
 
 // Only compiled by the isolated first-key replay. Never wait on the STA.
@@ -94,7 +106,7 @@ pub extern "system" fn KeyInkTestPublish() {
     PUBLISH.store(true, Ordering::Release);
 }
 
-fn discover(module: Handle) -> Option<Loaded> {
+fn discover(module: Handle) -> Option<Arc<Data>> {
     #[cfg(keyink_test_gate)]
     {
         let start = std::time::Instant::now();
@@ -116,16 +128,7 @@ fn discover(module: Handle) -> Option<Loaded> {
     let dir = path.parent()?;
     // Never search the host executable's directory, PATH or working directory.
     fixed(dir)?;
-    let data =
-        read(&dir.join("keyink.snapshot")).or_else(|| read(&dir.join("keyink-base.snapshot")))?;
-    let settings = user_path()
-        .ok()
-        .and_then(|path| {
-            fixed(&path)?;
-            Settings::load(&path).ok()
-        })
-        .unwrap_or_default();
-    Some((data, settings))
+    read(&dir.join("keyink.snapshot")).or_else(|| read(&dir.join("keyink-base.snapshot")))
 }
 
 fn fixed(dir: &Path) -> Option<()> {

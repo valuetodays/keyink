@@ -113,6 +113,14 @@ impl Keys {
         }
     }
 
+    fn preferences(&self) -> Option<keyink_windows::settings::Settings> {
+        if self.bound.get() {
+            return None;
+        }
+        let (_, _, feed) = self.automatic.get()?.get()?.as_ref()?;
+        feed.as_ref()?.current()
+    }
+
     pub(super) fn status(&self) -> i32 {
         if self.bound.get() {
             return 1;
@@ -272,7 +280,9 @@ unsafe fn route(s: This, ctx: This, stroke: Stroke, e: *mut i32) -> i32 {
         let epoch = keys.epoch.load(Ordering::Acquire);
         let mut engine = keys.engine.take();
         if engine.is_none() && matches!(phase, Phase::Test) && !keys.bound.get() {
-            if let Some(Some((data, settings))) = keys.automatic.get().and_then(|slot| slot.get()) {
+            if let Some(Some((data, settings, _))) =
+                keys.automatic.get().and_then(|slot| slot.get())
+            {
                 engine = engine::Engine::configured(data.clone(), *settings);
             }
         }
