@@ -216,7 +216,7 @@ unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, test: bool) -> i32 {
             if access == Some(keyink_windows::Access::Editable)
                 && epoch == keys.epoch.load(Ordering::Acquire)
             {
-                consumed = unsafe { input.dispatch(keys, ctx, client, vk, test) };
+                consumed = unsafe { input.dispatch(owner(s), ctx, client, vk, test) };
             } else {
                 input.reset();
             }

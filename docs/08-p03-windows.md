@@ -90,3 +90,13 @@ pwsh -STA -NoProfile -File scripts/test-full-dictionary.ps1 "/path/to/wubi86.dic
 [CI #91](https://github.com/valuetodays/keyink/actions/runs/52250627932) 快照恢复通过，debug 基础版回放在测试宿主 SendMessageW 发生 0xC0000005。改为隐藏父窗口下的可水平滚动 Edit 子控件，并在同步消息期间持有独立 UTF-16 缓冲区。两项调整同时生效，未单独定位根因。未修改正式 DLL。
 
 2026-12-28 [专项 CI #92](https://github.com/valuetodays/keyink/actions/runs/52250934044) 提交 `a24a682b058d51513c5b7b7c134113c379667951`。Windows 2022 x64 的 debug、release 各执行三轮，每轮 99,054 个编码，候选数依次为 136,239、136,240、136,239。共 444 次提交，六次整段读回均一致。原表摘要保持不变，停用扩展后与基础快照逐字节一致。脚本用时 11,568 ms，含构建，不代表按键耗时。已移除专项取表步骤，常规 CI 保留合成回归。
+
+[PR #33](https://github.com/valuetodays/keyink/pull/33) 已合并，main `860b08f1d84fdc6031667f6ad31defc7717c57f1`。[Main CI #94](https://github.com/valuetodays/keyink/actions/runs/52251384836) Windows 95/95，Ubuntu 93/93，合成各 6/6。
+
+## P03.04B3 选词异步编辑会话
+
+依照 [RequestEditSession](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcontext-requesteditsession)，空格和数字选词允许宿主同步执行或延期。第五码可能需要归还按键，继续同步。仅外层成功且会话返回 TF_S_ASYNC 才保留未执行的请求。STA 上持有处理器和原上下文引用，回调时检查焦点代次、票据、当前文档、输入范围和窗口。只在写入期间生成 UTF-16。失焦、换文档、敏感区和重复回调不得写入。新按键到来时撤销尚未交付的旧组合，避免吞掉新键。宿主直接释放未执行请求后允许手动重选，不自动重试。
+
+在 Windows 运行 scripts/test-probe.ps1 对应的合成回放。输入 A、空格，模拟拒绝后迟到、失焦再聚焦、权限变化、上下文替换、放弃回调和手动重选。每次排队检查写入数不变，成功回调后再调用一次并核对隐藏 Edit。真实应用调度、同一上下文内光标移动及连续快速输入体验留待实机验收。
+
+[首轮 CI #95](https://github.com/valuetodays/keyink/actions/runs/52252196065) Windows 六轮基础异步回放通过。追加 A、空格排队后再输入 A，先交付旧回调并要求零新增写入，再按数字 2，交付新回调后只增加第二候选。这里以新组合优先，旧请求被取消，尚未实现快速输入时保留所有待提交词的队列。

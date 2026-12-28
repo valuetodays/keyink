@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-struct Data(BTreeMap<String, Vec<String>>);
+pub(super) struct Data(BTreeMap<String, Vec<String>>);
 
 impl Snapshot for Data {
     fn lookup(&self, code: &str) -> &[String] {
@@ -17,6 +17,7 @@ impl Snapshot for Data {
 
 pub(super) struct Engine {
     driver: Driver<Data>,
+    pending: std::rc::Weak<()>,
     document: Option<(Owned, Focus)>,
 }
 
@@ -61,10 +62,12 @@ impl Engine {
         Some(Self {
             driver: Driver::new(bridge),
             document: None,
+            pending: std::rc::Weak::new(),
         })
     }
 
     pub(super) fn reset(&mut self) {
+        self.pending = std::rc::Weak::new();
         self.driver.deactivate();
         self.document = None;
     }
@@ -73,12 +76,17 @@ impl Engine {
     // canonical identity reference is released on reset or replacement.
     pub(super) unsafe fn dispatch(
         &mut self,
-        keys: &Keys,
+        processor: This,
         ctx: This,
         client: u32,
         vk: usize,
         test: bool,
     ) -> bool {
+        let keys = unsafe { &(*processor).keys };
+        // Do not swallow a subsequent key while a delayed host still owns a ticket.
+        if self.pending.upgrade().is_some() {
+            self.reset();
+        }
         let epoch = keys.epoch.load(Ordering::Acquire);
         let Ok(identity) = (unsafe { Owned::get(ctx, &UNKNOWN) }) else {
             self.reset();
@@ -107,6 +115,15 @@ impl Engine {
         match self.driver.press(focus, key) {
             Step::Other(Outcome::Pass) => false,
             Step::Other(_) => true,
+            Step::Edit(edit) if matches!(vk, 0x20 | 0x31..=0x39) => {
+                let marker = std::rc::Rc::new(());
+                self.pending = std::rc::Rc::downgrade(&marker);
+                let ok = unsafe { context::select(processor, ctx, client, edit, marker) };
+                if !ok {
+                    self.reset();
+                }
+                true
+            }
             Step::Edit(edit) => {
                 let mut accepted = None;
                 let reply = edit.run(Access::Editable, |units, len| {
