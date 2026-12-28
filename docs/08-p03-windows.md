@@ -174,3 +174,13 @@ Windows 合成回放在正式 DLL 中打开五项首页，移动光标切到一�
 每种构建在类键创建、子键创建、COM 值写完、TIP 注册、类别注册、语言配置添加和线程激活后分别注入异常，再正常运行两轮。每轮按逆序清理，重复卸载并检查目标 HKCR、HKLM、HKCU 项。测试只覆盖同一进程可展开的异常，未验证安装中断电、强制结束后的恢复、真实应用输入或用户桌面安装。激活时未绑定用户词库。
 
 [首轮 CI #116](https://github.com/valuetodays/keyink/actions/runs/52261281443) 两种正式 DLL 各七次异常回滚、两次正常注册卸载，所有目标项清理检查通过。追加两项门禁。异常展开时配置或线程停用失败须使 CI 失败。每个构建完成后另起干净进程，先核对注册项不存在，再调用 CoCreateInstance，要求返回 REGDB_E_CLASSNOTREG 且接口为空，避免先前进程的类工厂缓存影响结果。
+
+[PR #41](https://github.com/valuetodays/keyink/pull/41) 合并至 `8b4c44dcaa5f1a5440dced2ccd78a6073177831b`。[Main CI #118](https://github.com/valuetodays/keyink/actions/runs/52261805529) Windows 98/98、Ubuntu 95/95，各合成 6/6。正式 DLL 两种构建共 14 次异常回滚、4 次正常往返和 2 次独立进程反注册验证通过。
+
+## P03.06D 隔离注册进程中断恢复
+
+在 scripts/verify-registration.ps1 中，Debug、Release 各覆盖六个已记录的检查点。依次为建立类键、建立 InprocServer32、写入 DLL 和线程模型、注册 TIP、添加键盘类别、添加语言配置。每次用独立随机标识。在测试类键记录版本、标识、构建路径和阶段后调用 [ExitProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-exitprocess)，不执行局部注册对象析构。
+
+另起进程持错误标识恢复必须拒绝。正确标识进程从固定构建路径计算预期值，用 [RegGetValueW](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-reggetvaluew) 读回比对，检查 COM 子键和值数量、路径、线程模型和对应阶段的 TSF 状态。全部通过才允许按已完成步骤逆序清理。再次运行恢复应无操作，最后独立进程确认目标键不存在且类无法创建。恢复不加载残留 DLL，不主动删除用户 TIP 树。
+
+仅验证一次性 Windows x64 CI、同一账户和无并发写入的场景。标识由监督脚本保管。未覆盖监督脚本也退出、写入与记账间隙、清理过程中再次中断、断电或恶意篡改。标识不是授权凭据。不得直接作为用户安装器。

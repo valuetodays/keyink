@@ -115,12 +115,37 @@ struct Registration {
         const GUID* list[] = {&GUID_TFCAT_TIP_KEYBOARD};
         check(categories->FindClosestCategory(service, &found, list, 1), "category readback");
         require(found == GUID_TFCAT_TIP_KEYBOARD, "unexpected category");
+        verify_description();
+    }
+    void verify_description() {
         BSTR actual = nullptr;
         HRESULT hr = profiles->GetLanguageProfileDescription(service, language, profile, &actual);
         bool same = actual && std::wstring_view(actual, SysStringLen(actual)) == label;
         SysFreeString(actual);
         check(hr, "profile readback");
         require(same, "profile description changed");
+    }
+#ifdef KEYINK_PRODUCT
+    std::wstring journal;
+    int interrupt_at = 0;
+#endif
+    void checkpoint(int step, int fault) {
+#ifdef KEYINK_PRODUCT
+        if (!journal.empty()) {
+            const auto value = journal + std::to_wstring(step);
+            const auto size = static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t));
+            require(RegSetKeyValueW(HKEY_LOCAL_MACHINE, machine.c_str(), L"KeyInkTestTransaction",
+                REG_SZ, value.c_str(), size) == ERROR_SUCCESS, "record registration stage");
+            if (step == interrupt_at) {
+                // Exit the disposable test process without C++ stack unwinding.
+                ExitProcess(73);
+            }
+        }
+#endif
+        constexpr int original[] = {0, 5, 6, 1, 2, 3, 4};
+        if (fault == original[step]) {
+            throw Injected{};
+        }
     }
     void install(const std::wstring& path, int fault) {
         if (added) {
@@ -131,38 +156,26 @@ struct Registration {
         {
             Key parent(machine);
             root = true;
-            if (fault == 5) {
-                throw Injected{};
-            }
+            checkpoint(1, fault);
             Key entry(server);
             inproc = true;
-            if (fault == 6) {
-                throw Injected{};
-            }
+            checkpoint(2, fault);
             entry.write(nullptr, path);
             entry.write(L"ThreadingModel", L"Apartment");
         }
-        if (fault == 1) {
-            throw Injected{};
-        }
+        checkpoint(3, fault);
         check(profiles->Register(service), "register TIP");
         registered = true;
         // clean_state() established absence of this exact test CLSID under HKCU.
         ownsUserState = true;
-        if (fault == 2) {
-            throw Injected{};
-        }
+        checkpoint(4, fault);
         check(categories->RegisterCategory(service, GUID_TFCAT_TIP_KEYBOARD, service), "keyboard category");
         keyboard = true;
-        if (fault == 3) {
-            throw Injected{};
-        }
+        checkpoint(5, fault);
         check(profiles->AddLanguageProfile(service, language, profile, label,
             static_cast<ULONG>(wcslen(label)), nullptr, 0, 0), "add profile");
         added = true;
-        if (fault == 4) {
-            throw Injected{};
-        }
+        checkpoint(6, fault);
         readback();
     }
     // Reverse only completed steps. Continue cleanup even if one removal fails.
@@ -199,6 +212,94 @@ struct Registration {
         }
     }
 };
+
+#ifdef KEYINK_PRODUCT
+// Only the disposable runner uses this protocol. Do not infer ownership from
+// a known CLSID or a filename. No untrusted registry value becomes a path.
+struct ForeignTransaction {};
+
+std::wstring transaction_id(const std::wstring& dll) {
+    wchar_t id[33]{};
+    require(GetEnvironmentVariableW(L"KEYINK_TEST_TRANSACTION", id, 33) == 32,
+        "missing transaction identity");
+    require(std::wstring_view(id).find_first_not_of(L"0123456789abcdef") == std::wstring_view::npos,
+        "invalid transaction identity");
+    return std::wstring(L"keyink-ci-v1|") + id + L"|" + dll + L"|";
+}
+
+std::wstring read_string(const std::wstring& path, const wchar_t* name) {
+    DWORD bytes = 0;
+    require(RegGetValueW(HKEY_LOCAL_MACHINE, path.c_str(), name, RRF_RT_REG_SZ,
+        nullptr, nullptr, &bytes) == ERROR_SUCCESS && bytes >= sizeof(wchar_t)
+        && bytes <= 65536 && bytes % sizeof(wchar_t) == 0, "missing or malformed value");
+    std::wstring value(bytes / sizeof(wchar_t), L'\0');
+    const DWORD size = bytes;
+    require(RegGetValueW(HKEY_LOCAL_MACHINE, path.c_str(), name, RRF_RT_REG_SZ,
+        nullptr, value.data(), &bytes) == ERROR_SUCCESS && size == bytes && value.back() == L'\0',
+        "registration changed during read");
+    value.pop_back();
+    return value;
+}
+
+void verify_shape(const std::wstring& path, DWORD children, DWORD values) {
+    HKEY key = nullptr;
+    require(RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_READ, &key)
+        == ERROR_SUCCESS, "missing registration key");
+    DWORD subkeys = 0, entries = 0;
+    const auto status = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subkeys, nullptr,
+        nullptr, &entries, nullptr, nullptr, nullptr, nullptr);
+    RegCloseKey(key);
+    require(status == ERROR_SUCCESS && children == subkeys && values == entries,
+        "unexpected registration contents");
+}
+
+void recover(const std::wstring& dll) {
+    const auto prefix = transaction_id(dll);
+    Registration state;
+    if (absent(HKEY_LOCAL_MACHINE, machine.c_str())) {
+        state.clean_state();
+        return;
+    }
+    const auto record = read_string(machine, L"KeyInkTestTransaction");
+    if (record.size() != prefix.size() + 1 || record.compare(0, prefix.size(), prefix) != 0) {
+        throw ForeignTransaction{};
+    }
+    const int step = record.back() - L'0';
+    require(step >= 1 && step <= 6, "invalid recovery step");
+    require(absent(HKEY_CURRENT_USER, machine.c_str()), "user COM override");
+    verify_shape(machine, step >= 2 ? 1u : 0u, 1);
+    if (step >= 2) {
+        verify_shape(server, 0, step >= 3 ? 2u : 0u);
+    }
+    if (step >= 3) {
+        require(read_string(server, nullptr) == dll &&
+            read_string(server, L"ThreadingModel") == L"Apartment", "changed COM target");
+    }
+    if (step < 4) {
+        require(absent(HKEY_LOCAL_MACHINE, tip) && absent(HKEY_CURRENT_USER, tip),
+            "unexpected TIP");
+    } else {
+        require(!absent(HKEY_LOCAL_MACHINE, tip), "missing registered TIP");
+    }
+    if (step >= 5) {
+        GUID found{};
+        const GUID* list[] = {&GUID_TFCAT_TIP_KEYBOARD};
+        check(state.categories->FindClosestCategory(service, &found, list, 1), "recovery category");
+        require(found == GUID_TFCAT_TIP_KEYBOARD, "wrong recovery category");
+    }
+    if (step == 6) {
+        state.verify_description();
+    }
+    // Arm the destructor only after all identity and shape checks passed.
+    state.root = true;
+    state.inproc = step >= 2;
+    state.registered = step >= 4;
+    state.keyboard = step >= 5;
+    state.added = step == 6;
+    require(state.remove(), "interrupted installation cleanup");
+    state.clean_state();
+}
+#endif
 
 #ifndef KEYINK_PRODUCT
 // SDK-typed synthetic document. No OS keyboard events or user text.
@@ -542,7 +643,7 @@ void exercise_keys() {
 #endif
 
 #ifdef KEYINK_PRODUCT
-void run(const std::string_view build) {
+void run(const std::string_view build, const std::string_view mode) {
     if (build == "verify-absent") {
         // A fresh process has no previously loaded in-process class factory.
         Registration state;
@@ -557,6 +658,19 @@ void run(const std::string_view build) {
     require(build == "debug" || build == "release", "unknown build");
     const auto file = std::filesystem::path(L"target") / build / L"keyink_tsf.dll";
     const auto dll = std::filesystem::canonical(file).wstring();
+    if (mode == "recover") {
+        recover(dll);
+        return;
+    }
+    if (!mode.empty()) {
+        require(mode.size() == 11 && mode.substr(0, 10) == "interrupt-" &&
+            mode.back() >= '1' && mode.back() <= '6', "unknown mode");
+        Registration test;
+        test.journal = transaction_id(dll);
+        test.interrupt_at = mode.back() - '0';
+        test.install(dll, 0);
+        throw std::runtime_error("interruption not reached");
+    }
     for (int fault : {5, 6, 1, 2, 3, 4, 7, 0, 0}) {
 #else
 void run() {
@@ -590,7 +704,7 @@ void run() {
 
 #ifdef KEYINK_PRODUCT
 int main(int argc, char** argv) {
-    if (argc != 2) {
+    if (argc != 2 && argc != 3) {
         return 2;
     }
 #else
@@ -608,7 +722,9 @@ int main() {
     int status = 0;
     try {
 #ifdef KEYINK_PRODUCT
-        run(argv[1]);
+        run(argv[1], argc == 3 ? argv[2] : "");
+    } catch (const ForeignTransaction&) {
+        status = 74;
 #else
         run();
 #endif

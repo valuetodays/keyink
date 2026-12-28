@@ -37,6 +37,40 @@ try {
         }
         Write-Output "P03.06C build=$build COM/TSF/rollback/conflict/cleanup OK"
     }
+    # Exercise abrupt exit without unwinding C++ registration guards.
+    $prior = $env:KEYINK_TEST_TRANSACTION
+    try {
+        foreach ($build in 'debug', 'release') {
+            foreach ($step in 1..6) {
+                $owner = [Guid]::NewGuid().ToString('N')
+                $env:KEYINK_TEST_TRANSACTION = $owner
+                $program = (Resolve-Path -LiteralPath '.\target\product-registration.exe').Path
+                $child = Start-Process -FilePath $program -ArgumentList $build, "interrupt-$step" -NoNewWindow -Wait -PassThru
+                if ($child.ExitCode -ne 73) {
+                    throw "Missing interruption checkpoint ($build/$step)"
+                }
+                $env:KEYINK_TEST_TRANSACTION = [Guid]::NewGuid().ToString('N')
+                $foreign = Start-Process -FilePath $program -ArgumentList $build, 'recover' -NoNewWindow -Wait -PassThru
+                if ($foreign.ExitCode -ne 74) {
+                    throw "Foreign recovery must refuse ($build/$step)"
+                }
+                $env:KEYINK_TEST_TRANSACTION = $owner
+                foreach ($attempt in 1..2) {
+                    & $program $build recover
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "Recovery failed ($build/$step/$attempt)"
+                    }
+                }
+                & $program verify-absent
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Residual class ($build/$step)"
+                }
+                Write-Output "P03.06D build=$build step=$step interrupted/refused/recovered/repeated/absent OK"
+            }
+        }
+    } finally {
+        $env:KEYINK_TEST_TRANSACTION = $prior
+    }
     $result = 0
 }
 finally {
