@@ -37,3 +37,14 @@ jobs:
         env:
           KEYINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./scripts/verify-registration.ps1
+      - name: DICT-01 one-time upstream measurement (PR only)
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="$(mktemp)"
+          trap 'rm -f -- "$file"' EXIT
+          curl --fail --silent --show-error --retry 2 --max-time 45 --max-filesize 8000000 'https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml' -o "$file"
+          blob="$(git hash-object --no-filters -- "$file")"
+          test "$blob" = '58d8f794577ebedacb4b7ce71a8b885aca75a8eb'
+          echo "DICT-01 blob=$blob bytes=$(wc -c < "$file") digest=$(sha256sum < "$file" | cut -d' ' -f1)"
