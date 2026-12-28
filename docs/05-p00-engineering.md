@@ -110,3 +110,5 @@ experiments/input-probe 仅处理合成键，隔离于正式核心和 TSF DLL。
 [CI #14](https://github.com/valuetodays/keyink/actions/runs/52219592564) Windows 在首次激活失败，未进入注册测试。分开宿主应用 ID 和服务 ID，补充 HRESULT 诊断。Windows STA 通过 ITfThreadMgr::Activate 初始化应用，再用 [ITfClientId::GetClientId](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfclientid-getclientid) 取得实验 CLSID 的客户端 ID。处理器激活时通过 [AdviseKeyEventSink](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeystrokemgr-advisekeyeventsink) 订阅，停用时先关闭处理和释放上下文，再[退订](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeystrokemgr-unadvisekeyeventsink)。处理器和 ITfKeyEventSink 共用一个 IUnknown 身份和引用计数。只在同一 STA 调用，不持锁调用外部 COM。
 
 本阶段只允许 SDK 测试宿主显式标记的合成文档参与，普通桌面上下文透传。标记用于实验隔离，不是权限认证。用配置注册步骤中的两轮宿主测试调用 DLL 的实际虚表，核对重复探测不推进、失焦、取消、退格、切换文档、快捷键、保留键、抬键和引用归还。B 只检测提交意图，尚无文本写入。模拟调用不证明系统派发或桌面切换可用。回退可撤销本批改动，实机继续暂缓。
+
+[CI #15](https://github.com/valuetodays/keyink/actions/runs/52219712077) 未注册的宿主使用服务 ID 仍收到 E_INVALIDARG。将未注册阶段的生命周期和错误注入改由可控的按键管理器替身检查，真实系统订阅放到托管环境注册后的 SDK 测试单独验证，不将模拟结果计为系统成功。
