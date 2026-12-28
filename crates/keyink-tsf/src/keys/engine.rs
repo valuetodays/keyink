@@ -110,7 +110,8 @@ impl Engine {
             return;
         }
         let mut layout = None;
-        let access = unsafe { context::inspect(keys, manager, ctx, client, None, Some(&mut layout)) };
+        let access =
+            unsafe { context::inspect(keys, manager, ctx, client, None, Some(&mut layout)) };
         if access != Some(Access::Editable) || keys.epoch.load(Ordering::Acquire) != epoch {
             self.reset();
             return;

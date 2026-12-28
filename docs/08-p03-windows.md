@@ -122,3 +122,5 @@ pwsh -STA -NoProfile -File scripts/test-full-dictionary.ps1 "/path/to/wubi86.dic
 按键实际处理后由当前组合生成面板，待提交、取消、失焦和权限失效时销毁。预测不创建窗口。只在有面板时追加同步只读会话，在 cookie 有效期内用 [GetTextExt](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcontextview-gettextext) 读取选区屏幕矩形，使用 [GetDpiForWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getdpiforwindow) 获取宿主窗口的有效 DPI。布局失败、裁剪或空矩形时隐藏，同一键的 OnKeyUp 若送达则重试一次并透传。重试重新检查焦点代次、上下文、范围和窗口。无定时器，不缓存选区或 cookie。
 
 Windows 合成回放通过正式 DLL 按键入口输入 A，模拟缺布局后松键恢复，移动插入点并翻至尾页，检查窗口位置和高度变化。再检查裁剪、取消、失焦、读取位置期间的焦点变化、同步拒绝恢复、异步排队和上屏隐藏。使用真实 Edit 与弹窗、模拟 TSF 文档及矩形。未覆盖用户桌面、真实混合 DPI、无按键时的布局通知和无障碍。尚未处理快速输入取消旧异步选词的问题。
+
+[CI #101](https://github.com/valuetodays/keyink/actions/runs/52255288258) 双平台在 rustfmt 停止，按输出调整只读检查调用的换行，未计作回放通过。
