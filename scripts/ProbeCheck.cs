@@ -187,7 +187,12 @@ public static class ProbeCheck {
             }
             var value = Marshal.PtrToStringUni(text, length);
             // EM_REPLACESEL targets only the hidden test-owned Edit.
-            SendMessageW(Window, 0x00C2, IntPtr.Zero, value);
+            IntPtr buffer = Marshal.StringToHGlobalUni(value);
+            try {
+                SendMessageW(Window, 0x00C2, IntPtr.Zero, buffer);
+            } finally {
+                Marshal.FreeHGlobal(buffer);
+            }
             Written += value;
             return 0;
         }
@@ -395,27 +400,83 @@ public static class ProbeCheck {
     private delegate int Bind(IntPtr obj, byte[] bytes, UIntPtr length);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern IntPtr SendMessageW(IntPtr window, uint msg, IntPtr arg, string text);
+    private static extern IntPtr SendMessageW(IntPtr window, uint msg, IntPtr arg, IntPtr text);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetWindowTextW(IntPtr window, System.Text.StringBuilder output, int size);
 
-    private static void Replay(Manager manager) {
+    private static void Replay(Manager manager, byte[] snapshot, bool extended) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
         var test = Slot<KeyCall>(sink, 4);
         var down = Slot<KeyCall>(sink, 6);
         var previous = GetFocus();
+        IntPtr parent = IntPtr.Zero;
         void Press(uint vk) {
             Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int predicted) == 0 && predicted == 1, "test key");
             Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int eaten) == 0 && eaten == 1, "down key");
         }
         try {
             manager.Top = ctx;
-            ctx.Window = CreateWindowExW(0, "Edit", "", 0x80000000, 0, 0, 40, 20,
+            parent = CreateWindowExW(0, "Static", "", 0x80000000, 0, 0, 640, 40,
                 IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            Check(parent != IntPtr.Zero, "hidden parent");
+            // WS_CHILD | ES_AUTOHSCROLL, owned by the hidden test window.
+            ctx.Window = CreateWindowExW(0, "Edit", "", 0x40000080, 0, 0, 640, 40,
+                parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             SetFocus(ctx.Window);
             Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
+            if (snapshot != null) {
+                var rows = System.Text.Encoding.UTF8.GetString(snapshot).Split('\n');
+                string[] page = null;
+                int keys = 0, items = 0, commits = 0;
+                foreach (string line in rows) {
+                    int tab = line.IndexOf('\t');
+                    if (tab < 0) {
+                        continue;
+                    }
+                    keys++;
+                    foreach (char ch in line) {
+                        if (ch == '\t') {
+                            items++;
+                        }
+                    }
+                    if (line.StartsWith("fpgc\t", StringComparison.Ordinal)) {
+                        page = line.Split('\t');
+                    }
+                }
+                Check(keys == 99054 && items == (extended ? 136240 : 136239), "snapshot size");
+                Check(page != null && page.Length == 46, "nine pages");
+                var expected = new System.Text.StringBuilder();
+                void Select(string code, int index, string value) {
+                    foreach (char ch in code) {
+                        Press((uint)Char.ToUpperInvariant(ch));
+                    }
+                    for (int n = 0; n < index / 5; n++) {
+                        Press(0x22);
+                    }
+                    Press(index == 0 ? 32u : (uint)(49 + index % 5));
+                    expected.Append(value);
+                    commits++;
+                    Check(ctx.Writes == commits && ctx.Written == expected.ToString(), "candidate sequence");
+                }
+                string shortCodes = "工了以在有地一上不是中国同民为这我的要和产发人经主";
+                for (int i = 0; i < 25; i++) {
+                    Select(((char)('a' + i)).ToString(), 0, shortCodes[i].ToString());
+                }
+                Select("qvfp", 0, "键");
+                Select("lfof", 0, "墨");
+                Select("qvlf", 0, extended ? "键墨" : "急转");
+                Select("qvlf", extended ? 2 : 1, "𤱚");
+                for (int i = 0; i < 45; i++) {
+                    Select("fpgc", i, page[i + 1]);
+                }
+                var actual = new System.Text.StringBuilder(expected.Length + 1);
+                Check(GetWindowTextW(ctx.Window, actual, actual.Capacity) == expected.Length
+                    && actual.ToString() == expected.ToString(), "full table Edit readback");
+                Console.WriteLine($"P03.04B2d keys={keys} items={items} commits={commits} pages=9 readback OK");
+                return;
+            }
             Press(65);
             ctx.Reject = true;
             Press(32);
@@ -440,11 +501,14 @@ public static class ProbeCheck {
             if (ctx.Window != IntPtr.Zero) {
                 DestroyWindow(ctx.Window);
             }
+            if (parent != IntPtr.Zero) {
+                DestroyWindow(parent);
+            }
             Marshal.Release(ptr);
         }
     }
 
-    private static void ExerciseProcessor(GetClass get, CanUnload unload, Guid clsid, IntPtr module) {
+    private static void ExerciseProcessor(GetClass get, CanUnload unload, Guid clsid, IntPtr module, byte[] snapshot, bool extended) {
         Guid factoryId = new Guid("00000001-0000-0000-C000-000000000046");
         Guid tip = new Guid("AA80E7F7-2021-11D2-93E0-0060B067B86E");
         Guid unknown = new Guid("00000000-0000-0000-C000-000000000046");
@@ -468,7 +532,7 @@ public static class ProbeCheck {
             Check(stop(obj) == 1 && test.Current == IntPtr.Zero, "failed advise rollback");
             if (clsid == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520")) {
                 var bind = Marshal.GetDelegateForFunctionPointer<Bind>(NativeLibrary.GetExport(module, "KeyInkBindSnapshot"));
-                var data = System.Text.Encoding.UTF8.GetBytes("keyink-v1\na\t𡎚墨\t乙\n");
+                var data = snapshot ?? System.Text.Encoding.UTF8.GetBytes("keyink-v1\na\t𡎚墨\t乙\n");
                 Check(bind(obj, data, (UIntPtr)data.Length) == 0, "snapshot");
                 Check(bind(obj, data, (UIntPtr)3) < 0, "bad snapshot");
             }
@@ -484,7 +548,7 @@ public static class ProbeCheck {
                         && eaten == 0, "unknown context consumed");
                 }
                 CheckAccess(test);
-                Replay(test);
+                Replay(test, snapshot, extended);
                 test.FailOnce = true;
                 Check(stop(obj) < 0 && test.Current != IntPtr.Zero && unload() == 1, "retain on failure");
             }
@@ -503,6 +567,10 @@ public static class ProbeCheck {
     }
 
     public static void Run(string path, Guid service) {
+        RunSnapshot(path, service, null, false);
+    }
+
+    public static void RunSnapshot(string path, Guid service, byte[] snapshot, bool extended) {
         IntPtr module = NativeLibrary.Load(path);
         try {
             var unload = Marshal.GetDelegateForFunctionPointer<CanUnload>(
@@ -531,7 +599,7 @@ public static class ProbeCheck {
                 Check(!NativeLibrary.TryGetExport(module, "KeyInkProbeSink", out _), "probe export");
             }
             Exercise(getClass, unload, service);
-            ExerciseProcessor(getClass, unload, service, module);
+            ExerciseProcessor(getClass, unload, service, module, snapshot, extended);
             if (unload() != 0) {
                 throw new InvalidOperationException("Request leaked a reference");
             }
