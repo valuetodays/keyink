@@ -127,24 +127,86 @@ public static class ProbeCheck {
 
     [ComVisible(true), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     public interface ContextApi {
-        [PreserveSig] int C1();
+        [PreserveSig] int Request(uint client, IntPtr edit, uint flags, out int result);
         [PreserveSig] int C2();
-        [PreserveSig] int C3();
+        [PreserveSig] int Selection(uint cookie, uint index, uint count, IntPtr selection, out uint fetched);
         [PreserveSig] int C4();
         [PreserveSig] int C5();
         [PreserveSig] int C6();
         [PreserveSig] int GetActiveView(out IntPtr view);
         [PreserveSig] int C8();
         [PreserveSig] int GetStatus(out StatusPair flags);
+        [PreserveSig] int C10();
+        [PreserveSig] int Property(ref Guid type, out IntPtr property);
+    }
+
+    [ComVisible(true), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface PropertyApi {
+        [PreserveSig] int P1();
+        [PreserveSig] int P2();
+        [PreserveSig] int GetValue(uint cookie, IntPtr range, IntPtr variant);
+    }
+
+    [ComVisible(true), Guid("FDE1EAEE-6924-4CDF-91E7-DA38CFF5559D")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface ScopeApi {
+        [PreserveSig] int Scopes(out IntPtr values, out uint count);
     }
 
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-    public sealed class Context : ContextApi {
+    public sealed class Context : ContextApi, PropertyApi, ScopeApi {
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int ReadSession(IntPtr self, uint cookie);
+        public int[] Types = new int[] { 57 };
+        public int Requests, Reads;
+        public bool Denied;
+        public int Request(uint client, IntPtr edit, uint flags, out int result) {
+            Requests++;
+            result = -1;
+            if (client != 42 || flags != 3 || Denied) {
+                return -1;
+            }
+            result = Slot<ReadSession>(edit, 3)(edit, 123);
+            return 0;
+        }
+        public int Selection(uint cookie, uint index, uint count, IntPtr selection, out uint fetched) {
+            fetched = 0;
+            if (cookie != 123 || index != uint.MaxValue || count != 1) {
+                return -1;
+            }
+            Marshal.WriteIntPtr(selection, Marshal.GetIUnknownForObject(this));
+            fetched = 1;
+            return 0;
+        }
+        public int C10() => -1;
+        public int Property(ref Guid type, out IntPtr property) {
+            property = IntPtr.Zero;
+            if (type != new Guid("1713DD5A-68E7-4A5B-9AF6-592A595C778D")) {
+                return -1;
+            }
+            property = Marshal.GetComInterfaceForObject(this, typeof(PropertyApi));
+            return 0;
+        }
+        public int P1() => -1;
+        public int P2() => -1;
+        public int GetValue(uint cookie, IntPtr range, IntPtr variant) {
+            if (cookie != 123 || range == IntPtr.Zero) {
+                return -1;
+            }
+            Marshal.WriteInt16(variant, 13);
+            Marshal.WriteIntPtr(variant, 8, Marshal.GetIUnknownForObject(this));
+            return 0;
+        }
+        public int Scopes(out IntPtr values, out uint count) {
+            Reads++;
+            count = (uint)Types.Length;
+            values = Marshal.AllocCoTaskMem(Types.Length * 4);
+            Marshal.Copy(Types, 0, values, Types.Length);
+            return 0;
+        }
         public int StatusCalls, ViewCalls, Result;
         public long Flags;
-        public int C1() => -1;
         public int C2() => -1;
-        public int C3() => -1;
         public int C4() => -1;
         public int C5() => -1;
         public int C6() => -1;
@@ -241,7 +303,14 @@ public static class ProbeCheck {
             Check(ctx.StatusCalls == 3 && ctx.ViewCalls == 0, "status gate");
             ctx.Result = 0;
             Pass();
-            Check(ctx.StatusCalls == 4 && ctx.ViewCalls == 1, "view gate");
+            Check(ctx.StatusCalls == 4 && ctx.ViewCalls == 1 && ctx.Reads == 1, "view gate");
+            foreach (int scope in new int[] { 31, 61, 63, 64, 65, 66, 999 }) {
+                ctx.Types = new int[] { 0, scope };
+                Pass();
+            }
+            ctx.Denied = true;
+            Pass();
+            Check(ctx.Requests == 9 && ctx.Reads == 8 && ctx.ViewCalls == 1, "scope gate");
         } finally {
             manager.Top = null;
             Marshal.Release(ptr);

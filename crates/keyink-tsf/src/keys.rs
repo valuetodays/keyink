@@ -168,8 +168,9 @@ unsafe extern "system" fn inspect(s: This, ctx: This, _: usize, _: isize, e: *mu
     {
         return S_OK;
     }
-    // No positive access decision yet. Always pass through.
-    let _ = unsafe { context::inspect(manager, ctx) };
+    // Access is only a preflight. Do not consume a key before write support.
+    let client = unsafe { (*owner(s)).client.load(Ordering::Acquire) };
+    let _ = unsafe { context::inspect(manager, ctx, client) };
     keys.inspecting.store(false, Ordering::Release);
     S_OK
 }

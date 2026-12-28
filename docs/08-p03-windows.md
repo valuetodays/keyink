@@ -52,3 +52,13 @@ Windows x64 运行 bash scripts/verify.sh，原探针测试后分别加载 Debug
 仅在前台且订阅稳定时沿 ITfKeystrokeMgr 的 COM 身份查询 ITfThreadMgr，取 GetFocus、GetTop，以 IUnknown 身份核对回调上下文。未能查询、上下文不匹配或重入时透传。通过 [GetStatus](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcontext-getstatus) 检查只读与加载状态，再核对当前视图 HWND 与线程焦点。标准 Edit 控件的密码与只读样式作为额外拒绝条件。没有密码样式不能证明允许输入。所有分支暂时透传，不存文档、窗口句柄和输入内容。COM 临时引用在本次 STA 调用内释放。
 
 Windows 两种构建逐轮注入模拟线程、文档和上下文，检查无顶层文档、身份不一致、失焦、只读、加载、状态失败和视图失败。密码样式是分类函数测试。未在真实宿主识别密码框。后续 B2b 需验证输入范围和可编辑条件、处理权限切换及编辑时重新核对，再启用输入。
+
+[PR #30](https://github.com/valuetodays/keyink/pull/30) [PR CI #81](https://github.com/valuetodays/keyink/actions/runs/52241909534) 与 [Main CI #82](https://github.com/valuetodays/keyink/actions/runs/52242113983) Windows 93/93，Ubuntu 92/92，合成校验各 6/6。main 6148ba8ac80339b7bf879eb10e320c5787e2b8d0。
+
+## P03.04B2b 输入范围预检
+
+通过 [RequestEditSession](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcontext-requesteditsession) 申请同步只读会话，取默认选区，在有效 cookie 内使用 GUID_PROP_INPUTSCOPE 与 [GetValue](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfreadonlyproperty-getvalue) 读取范围元数据。只接受单个非临时选区的 VT_UNKNOWN，经 ITfInputScope 取得范围数组。释放选区、属性、VARIANT 和数组，不读取文字。回调仅在所属 STA 同步使用一次，返回后清除借用指针，多余引用在释放前阻止 DLL 卸载。
+
+任一密码、隐私或 PIN 范围优先拒绝。仅接受非空且全部属于默认、普通文本、聊天的范围（最多 64 项）。其后仍要求标准 Edit 控件、窗口焦点和样式检查通过。外层请求或会话状态不确定、未知范围和未提供属性一律透传。通过预检不等于取得写权限，暂不消费按键。正式写入必须在编辑回调内重新核对文档与权限。
+
+验证用合成 COM 选区、属性与范围数组，覆盖混合范围和拒绝请求。未验证桌面宿主、实际密码框或文档写入。
