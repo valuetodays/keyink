@@ -1,5 +1,7 @@
-//! In-process Windows COM ABI experiment. No registration or input handling.
+//! In-process Windows COM ABI experiment. Synthetic documents only.
 #![cfg(windows)]
+
+mod keys;
 
 use std::ffi::c_void;
 use std::ptr;
@@ -78,6 +80,8 @@ struct Object {
     table: *const UnknownTable,
     refs: AtomicU32,
     client: AtomicU32,
+    sink: &'static keys::SinkTable,
+    keys: keys::Keys,
 }
 
 #[derive(Default)]
@@ -113,6 +117,8 @@ fn allocate(table: *const UnknownTable) -> *mut c_void {
         table,
         refs: AtomicU32::new(1),
         client: AtomicU32::new(0),
+        sink: &keys::TABLE,
+        keys: keys::Keys::default(),
     });
     state().objects += 1;
     Box::into_raw(object).cast()
@@ -128,6 +134,14 @@ unsafe extern "system" fn query(this: This, iid: *const Guid, out: Output) -> i3
     };
     // SAFETY: the caller holds a live reference.
     let factory = ptr::eq(unsafe { (*this).table }, &FACTORY_TABLE.base);
+    if !factory && iid == keys::SINK {
+        // SAFETY: the secondary interface shares the processor's lifetime.
+        unsafe {
+            add_ref(this);
+            out.write(ptr::addr_of_mut!((*this).sink).cast());
+        }
+        return S_OK;
+    }
     let supported = if factory { FACTORY } else { PROCESSOR };
     if iid != UNKNOWN && iid != supported {
         return E_NOINTERFACE;
@@ -157,6 +171,8 @@ unsafe extern "system" fn release(this: This) -> u32 {
     });
     match old {
         Ok(1) => {
+            #[cfg(debug_assertions)]
+            keys::forget_active(this);
             // SAFETY: exactly one transition to zero reclaims the original Box.
             unsafe { drop(Box::from_raw(this)) };
             state().objects -= 1;
@@ -189,8 +205,7 @@ unsafe extern "system" fn create(
     S_OK
 }
 
-// The apartment owner must call both methods on its TSF thread. We borrow
-// the manager only for this invocation and never retain or dereference it.
+// TSF owns the STA and balances activation with deactivation.
 unsafe extern "system" fn activate(this: This, manager: *mut c_void, client: u32) -> i32 {
     if manager.is_null() {
         return E_POINTER;
@@ -198,22 +213,13 @@ unsafe extern "system" fn activate(this: This, manager: *mut c_void, client: u32
     if client == 0 {
         return E_INVALIDARG;
     }
-    // SAFETY: caller owns a live processor reference for the call.
-    let slot = unsafe { &(*this).client };
-    match slot.compare_exchange(0, client, Ordering::AcqRel, Ordering::Acquire) {
-        Ok(_) => S_OK,
-        Err(_) => E_UNEXPECTED,
-    }
+    // SAFETY: TSF borrows both interfaces to this call on its STA.
+    unsafe { keys::start(this, manager.cast(), client) }
 }
 
 unsafe extern "system" fn deactivate(this: This) -> i32 {
-    // SAFETY: caller owns a live processor reference for the call.
-    let slot = unsafe { &(*this).client };
-    if slot.swap(0, Ordering::AcqRel) == 0 {
-        S_FALSE
-    } else {
-        S_OK
-    }
+    // SAFETY: the host retains the processor until unsubscription returns.
+    unsafe { keys::stop(this) }
 }
 
 extern "system" fn lock(_this: This, acquire: i32) -> i32 {

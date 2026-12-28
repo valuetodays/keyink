@@ -102,3 +102,17 @@ experiments/input-probe 仅处理合成键，隔离于正式核心和 TSF DLL。
 3. Esc 取消，退格缩短，非目标键和快捷键透传。实验中无效序列和待提交期间的其他输入取消未完成工作。此为合成探针限制，不作为正式五笔空码或连续输入策略。
 
 宿主必须投递实际事件或显式通知取消。此处没有接入 Windows 按键接收和编辑会话，无法证明真实文本框已上屏。后续需验证平台事件映射、上下文身份、失焦和异步回调。回退可撤销本次实验模块和工作区变更。
+
+2026-12-28 · [PR #7](https://github.com/valuetodays/keyink/pull/7) head 0b4601c4e4ed7590fdb9b9c136d4137b7fd5ea86。[PR CI #12](https://github.com/valuetodays/keyink/actions/runs/52218854800) 受测 e962d39728557c4ec17b994c5e23047b49c63496，[Main CI #13](https://github.com/valuetodays/keyink/actions/runs/52218962505) 受测 47da2341ec719260ac52c249a37ab0848db95002。两轮 Windows/Ubuntu 常规脚本分别为 19/8 秒，均 10/10。Windows 另有 DLL 3/3、回滚 4/4、正常注册 2/2。注册步骤含编译分别为 11886、14533 ms。
+
+## P00.03B · TSF 按键事件
+
+[CI #14](https://github.com/valuetodays/keyink/actions/runs/52219592564) Windows 在首次激活失败，未进入注册测试。分开宿主应用 ID 和服务 ID，补充 HRESULT 诊断。Windows STA 通过 ITfThreadMgr::Activate 初始化应用，再用 [ITfClientId::GetClientId](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfclientid-getclientid) 取得实验 CLSID 的客户端 ID。处理器激活时通过 [AdviseKeyEventSink](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeystrokemgr-advisekeyeventsink) 订阅，停用时先关闭处理和释放上下文，再[退订](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeystrokemgr-unadvisekeyeventsink)。处理器和 ITfKeyEventSink 共用一个 IUnknown 身份和引用计数。只在同一 STA 调用，不持锁调用外部 COM。
+
+本阶段只允许 SDK 测试宿主显式标记的合成文档参与，普通桌面上下文透传。标记用于实验隔离，不是权限认证。用配置注册步骤中的两轮宿主测试调用 DLL 的实际虚表，核对重复探测不推进、失焦、取消、退格、切换文档、快捷键、保留键、抬键和引用归还。B 只检测提交意图，尚无文本写入。模拟调用不证明系统派发或桌面切换可用。回退可撤销本批改动，实机继续暂缓。
+
+[CI #15](https://github.com/valuetodays/keyink/actions/runs/52219712077) 未注册的宿主使用服务 ID 仍收到 E_INVALIDARG。将未注册阶段的生命周期和错误注入改由可控的按键管理器替身检查，真实系统订阅放到托管环境注册后的 SDK 测试单独验证，不将模拟结果计为系统成功。
+
+[CI #16](https://github.com/valuetodays/keyink/actions/runs/52219849730) 模拟订阅已通过，已注册探针直接调用 Activate 仍返回 E_INVALIDARG。改用 [ActivateProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofilemgr-activateprofile) 在线程范围请求系统激活。临时匹配 runner 当前语言，验证前台 CLSID，测试后停用并移除。仅调试构建提供当前 STA 上的测试入口。
+
+[CI #17](https://github.com/valuetodays/keyink/actions/runs/52220037191) 已通过首轮系统前台身份和回调，但停用及反注册后残留检查失败。保留原残留断言，在临时 runner 内仅对预检不存在且本事务成功注册的固定 CLSID 处理 HKCU TIP 状态，冲突事务没有清理权。异常路径也配对停用线程管理器。
