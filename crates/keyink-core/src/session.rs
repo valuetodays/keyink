@@ -166,6 +166,10 @@ impl<D: Snapshot> Session<D> {
         self.start = 0;
     }
 
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn language(&self) -> Language {
         self.language
     }
