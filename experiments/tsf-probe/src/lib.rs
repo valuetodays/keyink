@@ -171,6 +171,8 @@ unsafe extern "system" fn release(this: This) -> u32 {
     });
     match old {
         Ok(1) => {
+            #[cfg(debug_assertions)]
+            keys::forget_active(this);
             // SAFETY: exactly one transition to zero reclaims the original Box.
             unsafe { drop(Box::from_raw(this)) };
             state().objects -= 1;

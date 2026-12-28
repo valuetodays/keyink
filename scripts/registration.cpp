@@ -72,6 +72,7 @@ struct Registration {
     ComPtr<ITfInputProcessorProfiles> profiles;
     ComPtr<ITfCategoryMgr> categories;
     bool root = false, inproc = false, registered = false, keyboard = false, added = false;
+    bool ownsUserState = false;
     Registration() {
         check(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
             IID_PPV_ARGS(&profiles)), "profiles manager");
@@ -129,6 +130,8 @@ struct Registration {
         }
         check(profiles->Register(service), "register TIP");
         registered = true;
+        // clean_state() established absence of this exact test CLSID under HKCU.
+        ownsUserState = true;
         if (fault == 2) {
             throw Injected{};
         }
@@ -156,13 +159,22 @@ struct Registration {
         if (registered && profiles->Unregister(service) == S_OK) {
             registered = false;
         }
+        if (ownsUserState && !registered) {
+            const LSTATUS status = RegDeleteTreeW(HKEY_CURRENT_USER, tip);
+            if (status == ERROR_SUCCESS) {
+                std::puts("registration removed run-owned HKCU TIP");
+                ownsUserState = false;
+            } else if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND) {
+                ownsUserState = false;
+            }
+        }
         if (inproc && RegDeleteKeyW(HKEY_LOCAL_MACHINE, server.c_str()) == ERROR_SUCCESS) {
             inproc = false;
         }
         if (root && RegDeleteKeyW(HKEY_LOCAL_MACHINE, machine.c_str()) == ERROR_SUCCESS) {
             root = false;
         }
-        return !(root || inproc || registered || keyboard || added);
+        return !(root || inproc || registered || keyboard || added || ownsUserState);
     }
     ~Registration() {
         if (!remove()) {
@@ -248,6 +260,15 @@ struct ActiveProfile {
     }
 };
 
+struct ThreadGuard {
+    ITfThreadMgr* manager;
+    ~ThreadGuard() {
+        if (manager) {
+            manager->Deactivate();
+        }
+    }
+};
+
 void exercise_keys() {
     Document a, b;
     ComPtr<ITfThreadMgr> manager;
@@ -255,6 +276,7 @@ void exercise_keys() {
         IID_PPV_ARGS(&manager)), "thread manager");
     TfClientId client = TF_CLIENTID_NULL;
     check(manager->Activate(&client), "thread activation");
+    ThreadGuard thread{manager.Get()};
     ActiveProfile activation;
     activation.start();
     ComPtr<ITfKeystrokeMgr> keyboard;
@@ -326,8 +348,11 @@ void exercise_keys() {
     prefix();
     activation.stop();
     down(a, 'A', FALSE);
+    ComPtr<ITfKeyEventSink> stale;
+    require(lookup(stale.GetAddressOf()) == E_UNEXPECTED && !stale, "stale active sink");
     require(a.refs == 1 && b.refs == 1, "context reference leak");
     check(manager->Deactivate(), "thread deactivation");
+    thread.manager = nullptr;
     std::puts("keys subscription/identity/probe/focus/context/escape/shortcut/release OK");
 }
 

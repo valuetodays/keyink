@@ -157,7 +157,7 @@ pub(super) unsafe fn stop(this: This) -> i32 {
             keys.manager.store(ptr::null_mut(), Ordering::Release);
             obj.client.store(0, Ordering::Release);
             #[cfg(debug_assertions)]
-            ACTIVE.with(|cell| cell.set(ptr::null_mut()));
+            forget_active(this);
             drop(Owned(manager));
         }
     }
@@ -283,4 +283,13 @@ pub unsafe extern "system" fn KeyInkProbeSink(out: Output) -> i32 {
         return E_UNEXPECTED;
     }
     unsafe { query(this, &SINK, out) }
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn forget_active(this: This) {
+    let _ = ACTIVE.try_with(|cell| {
+        if cell.get() == this {
+            cell.set(ptr::null_mut());
+        }
+    });
 }

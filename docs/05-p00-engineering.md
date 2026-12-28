@@ -114,3 +114,5 @@ experiments/input-probe 仅处理合成键，隔离于正式核心和 TSF DLL。
 [CI #15](https://github.com/valuetodays/keyink/actions/runs/52219712077) 未注册的宿主使用服务 ID 仍收到 E_INVALIDARG。将未注册阶段的生命周期和错误注入改由可控的按键管理器替身检查，真实系统订阅放到托管环境注册后的 SDK 测试单独验证，不将模拟结果计为系统成功。
 
 [CI #16](https://github.com/valuetodays/keyink/actions/runs/52219849730) 模拟订阅已通过，已注册探针直接调用 Activate 仍返回 E_INVALIDARG。改用 [ActivateProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofilemgr-activateprofile) 在线程范围请求系统激活。临时匹配 runner 当前语言，验证前台 CLSID，测试后停用并移除。仅调试构建提供当前 STA 上的测试入口。
+
+[CI #17](https://github.com/valuetodays/keyink/actions/runs/52220037191) 已通过首轮系统前台身份和回调，但停用及反注册后残留检查失败。保留原残留断言，在临时 runner 内仅对预检不存在且本事务成功注册的固定 CLSID 处理 HKCU TIP 状态，冲突事务没有清理权。异常路径也配对停用线程管理器。
