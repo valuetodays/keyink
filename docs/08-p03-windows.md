@@ -374,3 +374,13 @@ v1 按需组的加载中位数降低 78.8%，私有提交增量中位数降低 7
 - 三次最终 Release 均返回零，最后一个处理器引用释放前后分别检查 [Weak::upgrade](https://doc.rust-lang.org/std/sync/struct.Weak.html#method.upgrade) 成功与失败。绑定前和释放后表中 0 表示无本轮快照。最后一次释放后比首轮绑定前多 648 KiB 私有提交和 524 KiB 工作集。没有追踪这些残余分配的来源，不能据此断言进程内存完全回收或排除长期泄漏。
 - 另用 Release DLL 的按键入口在原有 74 次选择后交替提交 256 对重复及不同编码，586 次写入及最终全文一致。该回放与上面的核心提交数分别统计。
 - 当前不增加淘汰策略。后续应独立验证多处理器同时持有相同快照时的进程开销。未测自动加载线程尚未完成时销毁、持续数小时的真实应用输入和多进程并发。
+
+[PR #50](https://github.com/valuetodays/keyink/pull/50) 合并至 `e003307bb9825294de758256e276685a8ccd94af`。[Main CI #152](https://github.com/valuetodays/keyink/actions/runs/52279287865) Windows 109/109、Ubuntu 102/102，合成生命周期和注册清理通过。
+
+## P03.07I 同进程多实例和独立宿主
+
+目标是测出每个进程的第一次自动加载和继续增加三个处理器的成本。预期各处理器都能独立完成激活和首次输入，部分释放不影响存活的处理器，最终全部释放后 DLL 允许卸载。脚本只启动和清理自己的测试进程。正式 Release DLL 使用模拟 TSF 管理器、真实隐藏 Edit，不注册系统服务。
+
+- Windows x64 下 bash scripts/verify.sh 使用合成表。完整专项在仓库根目录执行 pwsh -STA -File scripts/test-full-dictionary.ps1 本地固定原表路径 -MeasureHosts，使用 P03.07D 的固定原表生成基础快照，不启用额外词库。
+- 4 个独立 PowerShell STA 进程加载相同路径的 DLL，各自预建 4 个处理器。父进程在全部到达同一个检查点后采样，再统一放行。按顺序记录激活前、首个实例自动就绪、另外三个实例同时发起且全部就绪时的 [PrivateMemorySize64](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) 和工作集。每个阶段先 Refresh，单位 KiB，按进程减去前一阶段。进程间工作集可能重复计算共享页，不用工作集之和估算物理内存。
+- 测量后逐实例输入 QVLF 和空格，检查每次提交及全文。逆序释放三个实例，首实例再输入一次。最终检查全部反订阅、引用归零和可卸载。超时、异常退出、缺少任何检查点或读回不一致均失败。每轮重建宿主，系统缓存不清空，进程开销含运行时、线程池及分配器。未测真实桌面、峰值或显示耗时。

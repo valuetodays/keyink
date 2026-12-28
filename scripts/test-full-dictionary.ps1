@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$Source, [switch]$MeasureRegistered, [switch]$MeasureCache)
+param([Parameter(Mandatory)][string]$Source, [switch]$MeasureRegistered, [switch]$MeasureCache, [switch]$MeasureHosts)
 $ErrorActionPreference = 'Stop'
 $timer = [Diagnostics.Stopwatch]::StartNew()
 Write-Host "P03.04B2d start=$([DateTime]::UtcNow.ToString('o'))"
@@ -47,6 +47,9 @@ entries_sha256='$digest'
     }
     [ProbeCheck]::RunAutomatic((Join-Path $plain 'keyink_tsf.dll'), $id, '急转')
     [ProbeCheck]::RunAutomatic((Join-Path $merged 'keyink_tsf.dll'), $id, '键墨')
+    if ($MeasureHosts) {
+        & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll (Join-Path $plain 'keyink_tsf.dll')
+    }
     if ($MeasureCache) {
         $prior = $env:KEYINK_CACHE_TRIAL
         try {

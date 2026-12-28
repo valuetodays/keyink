@@ -937,6 +937,71 @@ public static class ProbeCheck {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int SnapshotStatus(IntPtr obj);
 
+    // A fresh STA child process owns all processors and the module.
+    public static void RunHosts(string path) {
+        IntPtr module = NativeLibrary.Load(path);
+        var unload = Marshal.GetDelegateForFunctionPointer<CanUnload>(
+            NativeLibrary.GetExport(module, "DllCanUnloadNow"));
+        var get = Marshal.GetDelegateForFunctionPointer<GetClass>(
+            NativeLibrary.GetExport(module, "DllGetClassObject"));
+        var status = Marshal.GetDelegateForFunctionPointer<SnapshotStatus>(
+            NativeLibrary.GetExport(module, "KeyInkSnapshotStatus"));
+        var service = new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520");
+        var tip = new Guid("AA80E7F7-2021-11D2-93E0-0060B067B86E");
+        var objects = new IntPtr[4];
+        var managers = new Manager[4];
+        var pointers = new IntPtr[4];
+        void Pause(string stage) {
+            Console.WriteLine(stage);
+            Console.Out.Flush();
+            Check(Console.ReadLine() == "go", "host control");
+        }
+        void Start(int i) {
+            Check(Slot<Activate>(objects[i], 3)(objects[i], pointers[i], 42) == 0, "host activate");
+        }
+        void Ready(int i) {
+            Check(System.Threading.SpinWait.SpinUntil(() => status(objects[i]) != 0, 15000)
+                && status(objects[i]) == 1, "host load");
+        }
+        void Close(int i) {
+            Check(Slot<Deactivate>(objects[i], 4)(objects[i]) == 0
+                && managers[i].Current == IntPtr.Zero, "host stop");
+            Check(Release(objects[i]) == 0, "host retained");
+            Marshal.Release(pointers[i]);
+        }
+        var factory = Factory(get, new Guid("00000001-0000-0000-C000-000000000046"), service);
+        for (int i = 0; i < objects.Length; i++) {
+            managers[i] = new Manager();
+            pointers[i] = Marshal.GetIUnknownForObject(managers[i]);
+            Check(Slot<Create>(factory, 3)(factory, IntPtr.Zero, ref tip, out objects[i]) == 0,
+                "host create");
+        }
+        Check(Release(factory) == 0 && unload() == 1, "host factory");
+        Pause("before");
+        Start(0);
+        Ready(0);
+        Pause("one");
+        for (int i = 1; i < objects.Length; i++) {
+            Start(i);
+        }
+        for (int i = 1; i < objects.Length; i++) {
+            Ready(i);
+        }
+        Pause("four");
+        foreach (var manager in managers) {
+            Replay(manager, null, false, null, "急转", null);
+        }
+        for (int i = objects.Length - 1; i > 0; i--) {
+            Close(i);
+        }
+        Check(unload() == 1, "remaining processor");
+        Replay(managers[0], null, false, null, "急转", null);
+        Close(0);
+        Check(unload() == 0, "host cleanup");
+        NativeLibrary.Free(module);
+        Console.WriteLine("done");
+    }
+
     public static void RunAutomatic(string path, Guid service, string expected) {
         RunCase(path, service, null, false, expected);
     }

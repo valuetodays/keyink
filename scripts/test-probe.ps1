@@ -59,6 +59,9 @@ try {
             [ProbeCheck]::RunAutomatic($copy, $service, '')
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
             Assert-TrialCheck 'OK'
+            if ($profile -eq 'release') {
+                & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2
+            }
             [ProbeCheck]::RunAutomatic($copy, $service, '急转')
             Write-TestSnapshot $activeFile "keyink-v1`nqvlf`t键墨`t急转`n"
             Assert-TrialCheck 'OK' (Get-FileHash -LiteralPath $copy).Hash
