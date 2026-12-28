@@ -83,3 +83,22 @@ Windows 托管 runner 单独执行 scripts/verify-registration.ps1。日常 veri
 2. 在机器 COM 视图创建 Apartment 服务，依次调用 [Register](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-register)、[RegisterCategory](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcategorymgr-registercategory)、[AddLanguageProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-addlanguageprofile)。简体中文 0x0804，测试配置 FD70DC31-FB3A-454E-AB9E-57A3076E4BBE。不启用或设为默认。
 3. 逐个完成点注入异常，逆序移除已完成的配置、类别、服务和本次创建的 COM 键。正常流程用 CoCreateInstance 请求 ITfTextInputProcessor，核对类别和描述。重复安装只做同事务读回。另建事务验证冲突预检拒绝，并再次核对原注册可读。每轮执行两次清理并查残留，正常流程重新安装复测。
 4. 预期四个异常检查点及两轮正常均成功。失败保留日志并销毁临时 runner。回退撤销本批变更。进程强杀、跨进程接管、安装包、语言切换、真实桌面激活和 Win + Space 暂未验证。
+
+2026-12-28 · [PR #6](https://github.com/valuetodays/keyink/pull/6) head a8752a92a7915d243ad3a69f55cdf9491646e884。先通过 [CI #9](https://github.com/valuetodays/keyink/actions/runs/52218395568)，补充第二事务冲突检查后重新验收。
+
+| 运行 | 受测 SHA | Windows 常规验证 | 注册步骤（含宿主编译） | Ubuntu |
+| --- | --- | ---: | ---: | ---: |
+| [PR CI #10](https://github.com/valuetodays/keyink/actions/runs/52218523056) | fad9b5428d8bb59fca4d5b5c9195ad9a7cbfc8a2 | 19 秒 | 11,422 ms | 8 秒 |
+| [Main CI #11](https://github.com/valuetodays/keyink/actions/runs/52218653333) | 6a28d1841c9810cba4736d7cac1df0f5333c3008 | 17 秒 | 11,080 ms | 9 秒 |
+
+两轮每端各 2/2 基础测试，Windows 每轮另有 3/3 DLL 循环、4/4 注入异常清理及 2/2 正常注册与冲突保护，均读回并核对清理结果。未实测桌面切换。
+
+## P00.03A · 固定序列的合成事件回放
+
+experiments/input-probe 仅处理合成键，隔离于正式核心和 TSF DLL。执行 bash scripts/verify.sh。Windows 验证 workspace，Ubuntu 同时选择 keyink-core 和 keyink-input-probe。两端均运行八个回放测试。
+
+1. 反复询问是否处理不改变状态，实际投递四个 a 和空格只产生一个请求。通过回调写入“工”，重复回调无效。
+2. 失焦重置组合和待办。新老窗口及两个并存会话的请求互不通用。进程内编号不回绕，消费发生在写入之前，拒绝后不重放。
+3. Esc 取消，退格缩短，非目标键和快捷键透传。实验中无效序列和待提交期间的其他输入取消未完成工作。此为合成探针限制，不作为正式五笔空码或连续输入策略。
+
+宿主必须投递实际事件或显式通知取消。此处没有接入 Windows 按键接收和编辑会话，无法证明真实文本框已上屏。后续需验证平台事件映射、上下文身份、失焦和异步回调。回退可撤销本次实验模块和工作区变更。
