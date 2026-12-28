@@ -280,7 +280,9 @@ unsafe fn route(s: This, ctx: This, stroke: Stroke, e: *mut i32) -> i32 {
         let epoch = keys.epoch.load(Ordering::Acquire);
         let mut engine = keys.engine.take();
         if engine.is_none() && matches!(phase, Phase::Test) && !keys.bound.get() {
-            if let Some(Some((data, settings, _))) = keys.automatic.get().and_then(|slot| slot.get()) {
+            if let Some(Some((data, settings, _))) =
+                keys.automatic.get().and_then(|slot| slot.get())
+            {
                 engine = engine::Engine::configured(data.clone(), *settings);
             }
         }
