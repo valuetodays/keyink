@@ -171,7 +171,17 @@ public static class ProbeCheck {
     public sealed class Context : ContextApi, PropertyApi, ScopeApi, ViewApi, InsertApi {
         public IntPtr Window;
         public string Written = "";
-        public bool Reject, Restrict;
+        public bool Reject, Restrict, QueueWrite, RefuseQueue;
+        public void CompleteWrite() {
+            var callback = Slot<ReadSession>(Retained, 3);
+            try {
+                Check(callback(Retained, 124) == 0, "deferred callback");
+                Check(callback(Retained, 124) < 0, "duplicate callback");
+            } finally {
+                Marshal.Release(Retained);
+                Retained = IntPtr.Zero;
+            }
+        }
         public int Writes;
         public int V1() => -1;
         public int V2() => -1;
@@ -219,13 +229,20 @@ public static class ProbeCheck {
                 Retained = edit;
                 return -1;
             }
-            if (client != 42 || (flags != 3 && flags != 7)) {
+            if (flags == 6 && QueueWrite && client == 42) {
+                Check(Retained == IntPtr.Zero, "one pending write");
+                Marshal.AddRef(edit);
+                Retained = edit;
+                result = 0x40300;
+                return RefuseQueue ? -1 : 0;
+            }
+            if (client != 42 || (flags != 3 && flags != 7 && flags != 6)) {
                 return -1;
             }
-            if (flags == 7 && Restrict) {
+            if (flags != 3 && Restrict) {
                 Types = new int[] { 31 };
             }
-            result = Slot<ReadSession>(edit, 3)(edit, flags == 7 ? 124u : 123u);
+            result = Slot<ReadSession>(edit, 3)(edit, flags != 3 ? 124u : 123u);
             return 0;
         }
         public int Selection(uint cookie, uint index, uint count, IntPtr selection, out uint fetched) {
@@ -494,6 +511,37 @@ public static class ProbeCheck {
             var contents = new System.Text.StringBuilder(16);
             Check(GetWindowTextW(ctx.Window, contents, 16) == 3 && contents.ToString() == "𡎚墨",
                 "hidden Edit contents");
+            ctx.QueueWrite = true;
+            void Queue() {
+                Press(65);
+                Press(32);
+                Check(ctx.Retained != IntPtr.Zero && ctx.Writes == 2, "queued only");
+            }
+            ctx.RefuseQueue = true;
+            Queue();
+            ctx.CheckLate();
+            ctx.RefuseQueue = false;
+            Queue();
+            var notify = Slot<FocusCall>(sink, 3);
+            Check(notify(sink, 0) == 0 && notify(sink, 1) == 0, "refocus");
+            ctx.CompleteWrite();
+            Queue();
+            ctx.Types = new int[] { 31 };
+            ctx.CompleteWrite();
+            ctx.Types = new int[] { 57 };
+            Queue();
+            manager.Top = new Context();
+            ctx.CompleteWrite();
+            manager.Top = ctx;
+            Queue();
+            Marshal.Release(ctx.Retained);
+            ctx.Retained = IntPtr.Zero;
+            Press(32);
+            Check(ctx.Writes == 2 && ctx.Retained != IntPtr.Zero, "manual retry");
+            ctx.CompleteWrite();
+            Check(ctx.Writes == 3 && GetWindowTextW(ctx.Window, contents, 16) == 6
+                && contents.ToString() == "𡎚墨𡎚墨", "deferred readback");
+            Console.WriteLine("P03.04B3 queue/refuse/focus/scope/context/drop/duplicate/readback OK");
             Console.WriteLine("P03.04B2c hidden Edit + native routing + reject/retry + sensitive revocation OK");
         } finally {
             manager.Top = null;

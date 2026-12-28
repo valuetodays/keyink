@@ -1,6 +1,6 @@
 //! Read-only TSF access checks on the owning STA. Never inspect document text.
 mod scope;
-pub(super) use scope::insert;
+pub(super) use scope::{insert, select};
 
 use super::*;
 use keyink_windows::Access;

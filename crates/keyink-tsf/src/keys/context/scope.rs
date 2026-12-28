@@ -1,4 +1,4 @@
-//! Synchronous, read-only TSF selection metadata. No text or range is cached.
+//! Synchronous metadata reads and STA edit sessions. No selection range is cached.
 use super::*;
 
 const EDIT: Guid = Guid(0xaa80_e803, 0x2021, 0x11d2, TSF_SUFFIX);
@@ -142,6 +142,8 @@ struct Request {
     context: AtomicPtr<Object>,
     result: AtomicU32,
     write: AtomicPtr<Write>,
+    selection: std::cell::Cell<Option<SelectionEdit>>,
+    queued: AtomicBool,
 }
 
 static API: EditApi = EditApi {
@@ -197,6 +199,13 @@ unsafe extern "system" fn free(this: This) -> u32 {
 
 unsafe extern "system" fn run(this: This, cookie: u32) -> i32 {
     let request = unsafe { &*this.cast::<Request>() };
+    if let Some(selection) = request.selection.take() {
+        let queued = request.queued.load(Ordering::Acquire);
+        let action = std::panic::AssertUnwindSafe(|| unsafe { selection.finish(cookie, queued) });
+        let result = std::panic::catch_unwind(action).unwrap_or(0);
+        request.result.store(result, Ordering::Release);
+        return S_OK;
+    }
     let ctx = request.context.swap(ptr::null_mut(), Ordering::AcqRel);
     if ctx.is_null() {
         return E_UNEXPECTED;
@@ -231,6 +240,8 @@ unsafe fn invoke(ctx: This, client: u32, write: *mut Write) -> u32 {
         context: AtomicPtr::new(ctx),
         result: AtomicU32::new(0),
         write: AtomicPtr::new(write),
+        selection: std::cell::Cell::new(None),
+        queued: AtomicBool::new(false),
     });
     {
         let mut module = state();
@@ -322,6 +333,101 @@ pub(in crate::keys) unsafe fn insert(
         4 => Some(false),
         _ => None,
     }
+}
+
+// STA-only. Each interface owns a reference until delivery or final Release.
+// The driver ticket is weak. No stack pointer, cookie or text survives a call.
+struct SelectionEdit {
+    processor: Owned,
+    context: Owned,
+    epoch: u32,
+    ticket: keyink_windows::edits::Edit<engine::Data>,
+    _marker: std::rc::Rc<()>,
+}
+
+impl SelectionEdit {
+    unsafe fn finish(&self, cookie: u32, queued: bool) -> u32 {
+        let keys = unsafe { &(*self.processor.0).keys };
+        if self.epoch != keys.epoch.load(Ordering::Acquire)
+            || self.ticket.queued() != keyink_windows::edits::Reply::Waiting
+        {
+            return 0;
+        }
+        // Inline delivery already runs under route's guard.
+        if queued && keys.inspecting.swap(true, Ordering::AcqRel) {
+            return 0;
+        }
+        let mut result = 0;
+        self.ticket.run(Access::Editable, |units, len| {
+            let payload = Write {
+                keys,
+                epoch: self.epoch,
+                units: units.as_ptr(),
+                len,
+            };
+            result = unsafe { apply(self.context.0, cookie, &payload) };
+            result == 3
+        });
+        if queued {
+            if result == 0 && self.epoch == keys.epoch.load(Ordering::Acquire) {
+                keys.invalidate();
+            }
+            keys.inspecting.store(false, Ordering::Release);
+        }
+        result
+    }
+}
+
+// SAFETY: route pins processor and ctx on this STA. Acquire independent refs
+// before allowing TSF to defer. Only TF_S_ASYNC authorizes late delivery.
+pub(in crate::keys) unsafe fn select(
+    processor: This,
+    ctx: This,
+    client: u32,
+    ticket: keyink_windows::edits::Edit<engine::Data>,
+    marker: std::rc::Rc<()>,
+) -> bool {
+    const TF_S_ASYNC: i32 = 0x0004_0300;
+    let keys = unsafe { &(*processor).keys };
+    let epoch = keys.epoch.load(Ordering::Acquire);
+    unsafe {
+        add_ref(processor);
+        ((*table::<UnknownTable>(ctx)).add_ref)(ctx);
+    }
+    let payload = SelectionEdit {
+        processor: Owned(processor),
+        context: Owned(ctx),
+        epoch,
+        ticket,
+        _marker: marker,
+    };
+    let raw = Box::into_raw(Box::new(Request {
+        api: &API,
+        refs: AtomicU32::new(1),
+        context: AtomicPtr::new(ptr::null_mut()),
+        result: AtomicU32::new(0),
+        write: AtomicPtr::new(ptr::null_mut()),
+        selection: std::cell::Cell::new(Some(payload)),
+        queued: AtomicBool::new(false),
+    }));
+    {
+        let mut module = state();
+        module.objects = module.objects.saturating_add(1);
+    }
+    let mut session = E_UNEXPECTED;
+    let get = unsafe { (*table::<Context>(ctx)).request };
+    // TF_ES_READWRITE | TF_ES_ASYNCDONTCARE
+    let hr = unsafe { get(ctx, client, raw.cast(), 6, &mut session) };
+    let request = unsafe { &*raw };
+    let result = request.result.load(Ordering::Acquire);
+    let pending = request.selection.take();
+    let queued = hr == S_OK && session == TF_S_ASYNC && pending.is_some();
+    if queued {
+        request.queued.store(true, Ordering::Release);
+        request.selection.set(pending);
+    }
+    unsafe { free(raw.cast()) };
+    queued || matches!(result, 3 | 4)
 }
 
 #[cfg(test)]
