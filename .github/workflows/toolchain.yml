@@ -38,6 +38,13 @@ jobs:
           KEYINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./scripts/verify-registration.ps1
 
+      - name: Checkout pre-change DLL
+        if: github.event_name == 'pull_request' && matrix.os == 'windows-2022'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: e003307bb9825294de758256e276685a8ccd94af
+          path: baseline
       - name: One-time pinned public table host test
         if: github.event_name == 'pull_request' && matrix.os == 'windows-2022'
         shell: bash
@@ -47,5 +54,11 @@ jobs:
           trap 'rm -rf -- "$dir"' EXIT
           curl -fsS --retry 2 --max-time 45 --max-filesize 4000000 'https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml' -o "$dir/wubi"
           bash scripts/verify-dictionary.sh "$dir/wubi"
+          cargo build --manifest-path baseline/Cargo.toml --target-dir baseline/target --locked --release -p keyink-tsf
+          cargo run --locked --release -p keyink-dict --bin keyink-pack -- "$dir/wubi" "$dir/old"
+          cp baseline/target/release/keyink_tsf.dll "$dir/old/"
+          echo "COMPARE old"
+          pwsh -STA -NoProfile -NonInteractive -File scripts/measure-hosts.ps1 -Dll "$dir/old/keyink_tsf.dll"
+          echo "COMPARE new"
           pwsh -STA -NoProfile -NonInteractive -File scripts/test-full-dictionary.ps1 "$dir/wubi" -MeasureHosts
           bash scripts/verify-dictionary.sh "$dir/wubi"
