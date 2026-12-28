@@ -38,3 +38,11 @@ abc	键墨	42
 ```
 
 Package::read 限量读取，Package::parse 对同一份内存字节验摘要和解析。错误只返回类别与从 1 开始的物理行号，0 表示包级错误。summary 按显式编码和原文统计重复行，按含多种词条的编码统计重码组，空编码单列。未执行候选排序或修改词库。
+
+[PR #24](https://github.com/valuetodays/keyink/pull/24) 在 [CI #63](https://github.com/valuetodays/keyink/actions/runs/52232444638) 两端生成一致的 Cargo.lock，首次格式检查失败，修正后恢复原工作流。[锁定构建 #64](https://github.com/valuetodays/keyink/actions/runs/52232546879) 与 [Main CI #65](https://github.com/valuetodays/keyink/actions/runs/52232749838) 各端 74/74，合成校验 6/6。main e69d7d52b2be7d576b24e67ce05c4039c55fa848。
+
+## P02.03–04 取码预览与多源编译
+
+使用已验证基础表构建 Base。preview 与 entries 一一对应，用 Entry.line 定位原行。手工编码优先。空码时优先 stem，否则取三四位编码前缀并去重。二字各两位，三字按 1+1+2，四字及以上取前三字和末字首位。自有格式支持超过十字的词组。任意字缺少前缀、单字未指定编码、推导结果不唯一均需人工补码。最多列出 64 种组合，超过时返回 TooMany，不截断后自动选取。任何未解决行都会阻止整批编译。
+
+本批验证一个可逆的策略。传入的专业词库排在基础层之前，按优先级和权重降序，同分按稳定 id 与原文 UTF-8 字节升序。同码同文只显示一次，origins 保留来源 id 集合，@base 代表基础表。重复激活同一 id 的多个版本会失败。只为涉及的编码生成新的候选表，其他编码回查共享基础快照。停用所有扩展后恢复基础顺序。尚未合并个人置顶和屏蔽设置，未冻结发行默认优先级。
