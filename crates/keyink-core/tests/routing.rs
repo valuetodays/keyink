@@ -1,5 +1,5 @@
 use keyink_core::composition::Input::{Escape, Letter};
-use keyink_core::routing::{Language, Marks, ShiftTap, Switch};
+use keyink_core::routing::{Language, MarkPolicy, Marks, ShiftTap, Switch};
 use keyink_core::session::{
     Commit, Event, Fifth, Outcome, Policy, Session, Snapshot, Ticket, Unique,
 };
@@ -128,6 +128,7 @@ fn punctuation_only_maps_explicit_idle_marks() {
 #[test]
 fn punctuation_in_composition_is_returned_for_explicit_resolution() {
     let mut s = session();
+    s.set_mark_policy(MarkPolicy::Wait);
     s.handle(Event::Edit(Letter('a')));
     let mark = Event::Mark('.', Marks::Chinese);
     assert_eq!(s.handle(mark), Outcome::Unresolved(mark));
@@ -147,4 +148,56 @@ fn focus_change_revokes_a_deferred_language_switch() {
     s.reset_context();
     assert_eq!(s.complete(&id, |_| panic!()), Commit::Stale);
     assert_eq!(s.language(), Language::Chinese);
+}
+
+#[test]
+fn default_uses_visible_page_and_commits_once() {
+    let mut s = session();
+    s.replace_snapshot(Arc::new(Fixture(vec!["甲".into(), "乙".into()])));
+    s.handle(Event::Edit(Letter('a')));
+    s.handle(Event::Next);
+    let mark = Event::Mark(',', Marks::Chinese);
+    let id = submit(&mut s, mark);
+    assert_eq!(s.handle(mark), Outcome::Busy(mark));
+    assert_eq!(s.complete(&id, |_| false), Commit::Rejected);
+    assert_eq!(s.page(), ["乙"]);
+    let retry = submit(&mut s, mark);
+    assert_eq!(s.complete(&retry, |v| v == "乙，"), Commit::Applied);
+    assert_eq!(s.complete(&retry, |_| panic!()), Commit::Stale);
+    assert_eq!(s.code(), "");
+}
+
+#[test]
+fn mark_only_discards_code_only_on_success() {
+    let mut s = session();
+    s.set_mark_policy(MarkPolicy::MarkOnly);
+    s.handle(Event::Edit(Letter('a')));
+    let mark = Event::Mark('!', Marks::Chinese);
+    let id = submit(&mut s, mark);
+    assert_eq!(s.complete(&id, |_| false), Commit::Rejected);
+    assert_eq!(s.code(), "a");
+    let id = submit(&mut s, mark);
+    assert_eq!(s.complete(&id, |v| v == "！"), Commit::Applied);
+    assert_eq!(s.code(), "");
+}
+
+#[test]
+fn no_match_preserves_prefix_and_full_code() {
+    let mut s = session();
+    let mark = Event::Mark(',', Marks::Chinese);
+    for code in ["b", "bb", "bbb", "bbbb"] {
+        s.handle(Event::Edit(Letter('b')));
+        assert_eq!(s.handle(mark), Outcome::Unresolved(mark));
+        assert_eq!(s.code(), code);
+    }
+}
+
+#[test]
+fn ascii_is_literal_and_unknown_marks_stay_unresolved() {
+    let mut s = session();
+    s.handle(Event::Edit(Letter('a')));
+    let slash = Event::Mark('/', Marks::Ascii);
+    assert_eq!(s.handle(slash), Outcome::Unresolved(slash));
+    let id = submit(&mut s, Event::Mark('.', Marks::Ascii));
+    assert_eq!(s.complete(&id, |v| v == "甲."), Commit::Applied);
 }
