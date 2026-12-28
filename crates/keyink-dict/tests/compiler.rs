@@ -23,7 +23,10 @@ fn base() -> Arc<Base> {
 
 #[test]
 fn preview_tracks_origin_without_guessing() {
-    let pkg = package("tech", "\t甲乙\t1\n\t甲乙丙\t2\n\t丁乙\t3\n\t甲戊\t4\nab\t甲戊\t5");
+    let pkg = package(
+        "tech",
+        "\t甲乙\t1\n\t甲乙丙\t2\n\t丁乙\t3\n\t甲戊\t4\nab\t甲戊\t5",
+    );
     let base = base();
     let preview = base.preview(&pkg);
     assert_eq!(preview[0], Choice::Derived("xyde".into()));
@@ -59,7 +62,9 @@ fn equal_priority_breaks_ties_by_id_then_text() {
     let base = base();
     let a = package("api", "a\t甲一\t1\na\t乙\t1");
     let b = package("build", "a\t一\t1");
-    let result = base.compile(&[Layer::new(&b, 1), Layer::new(&a, 1)]).unwrap();
+    let result = base
+        .compile(&[Layer::new(&b, 1), Layer::new(&a, 1)])
+        .unwrap();
     assert_eq!(result.lookup("a"), ["乙", "甲一", "一", "甲"]);
 }
 
