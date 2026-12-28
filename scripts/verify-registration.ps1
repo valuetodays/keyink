@@ -31,6 +31,10 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "Product registration check failed ($build)."
         }
+        & .\target\product-registration.exe verify-absent
+        if ($LASTEXITCODE -ne 0) {
+            throw "Post-uninstall COM verification failed ($build)."
+        }
         Write-Output "P03.06C build=$build COM/TSF/rollback/conflict/cleanup OK"
     }
     $result = 0

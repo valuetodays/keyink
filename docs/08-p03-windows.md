@@ -172,3 +172,5 @@ Windows 合成回放在正式 DLL 中打开五项首页，移动光标切到一�
 先要求目标类和 TIP 项不存在，再依次建立机器范围 COM 类、InprocServer32、Apartment、[注册文本服务](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-register)、键盘类别及[语言配置](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-addlanguageprofile)。要求重复安装可读回，拒绝第二个事务覆盖。核对 CoCreateInstance、实际 DLL 文件、正式导出、类别和配置说明。测试线程激活后检查前台服务 CLSID，当前语言不匹配时沿用探针的临时语言配置，结束移除。不请求设置默认输入法。
 
 每种构建在类键创建、子键创建、COM 值写完、TIP 注册、类别注册、语言配置添加和线程激活后分别注入异常，再正常运行两轮。每轮按逆序清理，重复卸载并检查目标 HKCR、HKLM、HKCU 项。测试只覆盖同一进程可展开的异常，未验证安装中断电、强制结束后的恢复、真实应用输入或用户桌面安装。激活时未绑定用户词库。
+
+[首轮 CI #116](https://github.com/valuetodays/keyink/actions/runs/52261281443) 两种正式 DLL 各七次异常回滚、两次正常注册卸载，所有目标项清理检查通过。追加两项门禁。异常展开时配置或线程停用失败须使 CI 失败。每个构建完成后另起干净进程，先核对注册项不存在，再调用 CoCreateInstance，要求返回 REGDB_E_CLASSNOTREG 且接口为空，避免先前进程的类工厂缓存影响结果。

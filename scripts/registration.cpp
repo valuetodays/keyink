@@ -295,6 +295,9 @@ public:
 
 #endif
 
+// Destructors run during injected failures. Surface any failed cleanup to CI.
+bool teardown_failed = false;
+
 struct ActiveProfile {
     ComPtr<ITfInputProcessorProfiles> profiles;
     ComPtr<ITfInputProcessorProfileMgr> api;
@@ -330,6 +333,7 @@ struct ActiveProfile {
         try {
             stop();
         } catch (...) {
+            teardown_failed = true;
             std::fputs("profile cleanup failed\n", stderr);
         }
     }
@@ -338,8 +342,8 @@ struct ActiveProfile {
 struct ThreadGuard {
     ITfThreadMgr* manager;
     ~ThreadGuard() {
-        if (manager) {
-            manager->Deactivate();
+        if (manager && manager->Deactivate() != S_OK) {
+            teardown_failed = true;
         }
     }
 };
@@ -539,6 +543,17 @@ void exercise_keys() {
 
 #ifdef KEYINK_PRODUCT
 void run(const std::string_view build) {
+    if (build == "verify-absent") {
+        // A fresh process has no previously loaded in-process class factory.
+        Registration state;
+        state.clean_state();
+        ComPtr<ITfTextInputProcessor> processor;
+        const HRESULT hr = CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(&processor));
+        require(hr == REGDB_E_CLASSNOTREG && !processor, "product still activatable");
+        std::puts("P03.06C fresh process REGDB_E_CLASSNOTREG OK");
+        return;
+    }
     require(build == "debug" || build == "release", "unknown build");
     const auto file = std::filesystem::path(L"target") / build / L"keyink_tsf.dll";
     const auto dll = std::filesystem::canonical(file).wstring();
@@ -567,6 +582,7 @@ void run() {
         require(test.remove(), "reverse cleanup");
         require(test.remove(), "repeat cleanup");
         test.clean_state();
+        require(!teardown_failed, "thread or profile teardown failed");
         std::printf("registration checkpoint=%d cleanup=clean result=OK\n", fault);
     }
 }
