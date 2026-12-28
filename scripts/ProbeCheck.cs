@@ -153,8 +153,41 @@ public static class ProbeCheck {
         [PreserveSig] int Scopes(out IntPtr values, out uint count);
     }
 
+    [ComVisible(true), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface ViewApi {
+        [PreserveSig] int V1();
+        [PreserveSig] int V2();
+        [PreserveSig] int V3();
+        [PreserveSig] int WindowHandle(out IntPtr handle);
+    }
+
+    [ComVisible(true), Guid("55CE16BA-3014-41C1-9CEB-FADE1446AC6C")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface InsertApi {
+        [PreserveSig] int Insert(uint cookie, uint flags, IntPtr text, int length, IntPtr range);
+    }
+
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-    public sealed class Context : ContextApi, PropertyApi, ScopeApi {
+    public sealed class Context : ContextApi, PropertyApi, ScopeApi, ViewApi, InsertApi {
+        public IntPtr Window;
+        public string Written = "";
+        public bool Reject, Restrict;
+        public int Writes;
+        public int V1() => -1;
+        public int V2() => -1;
+        public int V3() => -1;
+        public int WindowHandle(out IntPtr handle) {
+            handle = Window;
+            return 0;
+        }
+        public int Insert(uint cookie, uint flags, IntPtr text, int length, IntPtr range) {
+            Writes++;
+            if (cookie != 124 || flags != 1 || range != IntPtr.Zero || Reject) {
+                return -1;
+            }
+            Written += Marshal.PtrToStringUni(text, length);
+            return 0;
+        }
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int ReadSession(IntPtr self, uint cookie);
         public int[] Types = new int[] { 57 };
@@ -178,15 +211,18 @@ public static class ProbeCheck {
                 Retained = edit;
                 return -1;
             }
-            if (client != 42 || flags != 3) {
+            if (client != 42 || (flags != 3 && flags != 7)) {
                 return -1;
             }
-            result = Slot<ReadSession>(edit, 3)(edit, 123);
+            if (flags == 7 && Restrict) {
+                Types = new int[] { 31 };
+            }
+            result = Slot<ReadSession>(edit, 3)(edit, flags == 7 ? 124u : 123u);
             return 0;
         }
         public int Selection(uint cookie, uint index, uint count, IntPtr selection, out uint fetched) {
             fetched = 0;
-            if (cookie != 123 || index != uint.MaxValue || count != 1) {
+            if ((cookie != 123 && cookie != 124) || index != uint.MaxValue || count != 1) {
                 return -1;
             }
             Marshal.WriteIntPtr(selection, Marshal.GetIUnknownForObject(this));
@@ -205,7 +241,7 @@ public static class ProbeCheck {
         public int P1() => -1;
         public int P2() => -1;
         public int GetValue(uint cookie, IntPtr range, IntPtr variant) {
-            if (cookie != 123 || range == IntPtr.Zero) {
+            if ((cookie != 123 && cookie != 124) || range == IntPtr.Zero) {
                 return -1;
             }
             Marshal.WriteInt16(variant, 13);
@@ -229,6 +265,10 @@ public static class ProbeCheck {
         public int C8() => -1;
         public int GetActiveView(out IntPtr view) {
             ViewCalls++;
+            if (Window != IntPtr.Zero) {
+                view = Marshal.GetComInterfaceForObject(this, typeof(ViewApi));
+                return 0;
+            }
             view = IntPtr.Zero;
             return -1;
         }
@@ -342,7 +382,58 @@ public static class ProbeCheck {
         }
     }
 
-    private static void ExerciseProcessor(GetClass get, CanUnload unload, Guid clsid) {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateWindowExW(uint ex, string cls, string title, uint style,
+        int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr handle);
+    [DllImport("user32.dll")] private static extern IntPtr GetFocus();
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr handle);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int Bind(IntPtr obj, byte[] bytes, UIntPtr length);
+
+    private static void Replay(Manager manager) {
+        var ctx = new Context();
+        var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
+        var sink = manager.Current;
+        var test = Slot<KeyCall>(sink, 4);
+        var down = Slot<KeyCall>(sink, 6);
+        var previous = GetFocus();
+        void Press(uint vk) {
+            Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int predicted) == 0 && predicted == 1, "test key");
+            Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int eaten) == 0 && eaten == 1, "down key");
+        }
+        try {
+            manager.Top = ctx;
+            ctx.Window = CreateWindowExW(0, "Edit", "", 0x80000000, 0, 0, 40, 20,
+                IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            SetFocus(ctx.Window);
+            Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
+            Press(65);
+            ctx.Reject = true;
+            Press(32);
+            Check(ctx.Written == "" && ctx.Writes == 1, "refusal");
+            ctx.Reject = false;
+            Press(32);
+            Check(ctx.Written == "𡎚墨" && ctx.Writes == 2, "utf16 retry");
+            Press(65);
+            ctx.Restrict = true;
+            Press(32);
+            Check(ctx.Writes == 2, "sensitive at write");
+            ctx.Restrict = false;
+            ctx.Types = new int[] { 57 };
+            Check(test(sink, ptr, (UIntPtr)32, IntPtr.Zero, out int eaten) == 0 && eaten == 0, "stale code");
+            Console.WriteLine("P03.04B2c native routing + reject/retry + sensitive revocation OK");
+        } finally {
+            manager.Top = null;
+            SetFocus(previous);
+            if (ctx.Window != IntPtr.Zero) {
+                DestroyWindow(ctx.Window);
+            }
+            Marshal.Release(ptr);
+        }
+    }
+
+    private static void ExerciseProcessor(GetClass get, CanUnload unload, Guid clsid, IntPtr module) {
         Guid factoryId = new Guid("00000001-0000-0000-C000-000000000046");
         Guid tip = new Guid("AA80E7F7-2021-11D2-93E0-0060B067B86E");
         Guid unknown = new Guid("00000000-0000-0000-C000-000000000046");
@@ -364,6 +455,12 @@ public static class ProbeCheck {
             Check(stop(obj) == 1, "idle stop");
             Check(start(obj, manager, 7) == unchecked((int)0x80070057), "advise rejection");
             Check(stop(obj) == 1 && test.Current == IntPtr.Zero, "failed advise rollback");
+            if (clsid == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520")) {
+                var bind = Marshal.GetDelegateForFunctionPointer<Bind>(NativeLibrary.GetExport(module, "KeyInkBindSnapshot"));
+                var data = System.Text.Encoding.UTF8.GetBytes("keyink-v1\na\t𡎚墨\t乙\n");
+                Check(bind(obj, data, (UIntPtr)data.Length) == 0, "snapshot");
+                Check(bind(obj, data, (UIntPtr)3) < 0, "bad snapshot");
+            }
             int activation = start(obj, manager, client);
             Check(activation == 0 && unload() == 1, $"activate: 0x{activation:X8}");
             if (clsid == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520")) {
@@ -376,6 +473,7 @@ public static class ProbeCheck {
                         && eaten == 0, "unknown context consumed");
                 }
                 CheckAccess(test);
+                Replay(test);
                 test.FailOnce = true;
                 Check(stop(obj) < 0 && test.Current != IntPtr.Zero && unload() == 1, "retain on failure");
             }
@@ -422,7 +520,7 @@ public static class ProbeCheck {
                 Check(!NativeLibrary.TryGetExport(module, "KeyInkProbeSink", out _), "probe export");
             }
             Exercise(getClass, unload, service);
-            ExerciseProcessor(getClass, unload, service);
+            ExerciseProcessor(getClass, unload, service, module);
             if (unload() != 0) {
                 throw new InvalidOperationException("Request leaked a reference");
             }

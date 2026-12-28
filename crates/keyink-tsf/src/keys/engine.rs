@@ -1,0 +1,136 @@
+//! Snapshot binding occurs on the processor STA before activation.
+use super::*;
+use keyink_core::session::{Commit, Fifth, Outcome, Policy, Snapshot, Unique};
+use keyink_windows::edits::{Driver, Reply, Step};
+use keyink_windows::{Access, Bridge, Focus, Key};
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+
+struct Data(BTreeMap<String, Vec<String>>);
+
+impl Snapshot for Data {
+    fn lookup(&self, code: &str) -> &[String] {
+        self.0.get(code).map_or(&[], Vec::as_slice)
+    }
+}
+
+pub(super) struct Engine {
+    driver: Driver<Data>,
+    document: Option<(Owned, Focus)>,
+}
+
+impl Engine {
+    pub(super) fn parse(bytes: &[u8]) -> Option<Self> {
+        let mut lines = std::str::from_utf8(bytes).ok()?.lines();
+        if lines.next()? != "keyink-v1" {
+            return None;
+        }
+        let mut data = BTreeMap::new();
+        for line in lines {
+            let mut fields = line.split('\t');
+            let code = fields.next()?;
+            let ordinary = code.bytes().all(|b| (b'a'..=b'y').contains(&b));
+            if !(1..=4).contains(&code.len()) || !ordinary {
+                return None;
+            }
+            let mut seen = BTreeSet::new();
+            let mut items = Vec::new();
+            for item in fields {
+                if item.trim().is_empty()
+                    || item.chars().any(char::is_control)
+                    || item.chars().count() > 256
+                    || !seen.insert(item)
+                {
+                    return None;
+                }
+                items.push(item.to_owned());
+            }
+            if items.is_empty() || data.insert(code.to_owned(), items).is_some() {
+                return None;
+            }
+        }
+        if data.is_empty() {
+            return None;
+        }
+        let policy = Policy {
+            unique: Unique::Manual,
+            fifth: Fifth::Visible,
+        };
+        let bridge = Bridge::new(Arc::new(Data(data)), NonZeroUsize::new(5)?, policy);
+        Some(Self {
+            driver: Driver::new(bridge),
+            document: None,
+        })
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.driver.deactivate();
+        self.document = None;
+    }
+
+    // SAFETY: caller holds the processor and context on their STA. The
+    // canonical identity reference is released on reset or replacement.
+    pub(super) unsafe fn dispatch(
+        &mut self,
+        keys: &Keys,
+        ctx: This,
+        client: u32,
+        vk: usize,
+        test: bool,
+    ) -> bool {
+        let epoch = keys.epoch.load(Ordering::Acquire);
+        let Ok(identity) = (unsafe { Owned::get(ctx, &UNKNOWN) }) else {
+            self.reset();
+            return false;
+        };
+        let current = self.document.as_ref();
+        if current.is_none_or(|(id, _)| id.0 != identity.0) {
+            self.reset();
+            self.document = Some((identity, self.driver.focus(Access::Editable)));
+        }
+        let Some((_, focus)) = &self.document else {
+            return false;
+        };
+        if keys.epoch.load(Ordering::Acquire) != epoch || modified() {
+            self.reset();
+            return false;
+        }
+        let key = Key::Virtual(u16::try_from(vk).unwrap_or(0));
+        if !self.driver.test(focus, key) {
+            self.reset();
+            return false;
+        }
+        if test {
+            return true;
+        }
+        match self.driver.press(focus, key) {
+            Step::Other(Outcome::Pass) => false,
+            Step::Other(_) => true,
+            Step::Edit(edit) => {
+                let mut accepted = None;
+                let reply = edit.run(Access::Editable, |units, len| {
+                    accepted = unsafe { context::insert(keys, ctx, client, units, len) };
+                    accepted == Some(true)
+                });
+                if accepted.is_none() {
+                    self.reset();
+                }
+                !matches!(reply, Reply::Done(Commit::Unconsumed(_)))
+            }
+        }
+    }
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetKeyState(key: i32) -> i16;
+}
+
+fn modified() -> bool {
+    // SAFETY: read only modifier state from this thread's queue.
+    [16, 17, 18, 91, 92]
+        .iter()
+        .any(|&vk| unsafe { GetKeyState(vk) } < 0)
+        || unsafe { GetKeyState(20) } & 1 != 0
+}

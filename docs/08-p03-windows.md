@@ -64,3 +64,11 @@ Windows 两种构建逐轮注入模拟线程、文档和上下文，检查无顶
 验证用合成 COM 选区、属性与范围数组，覆盖混合范围和拒绝请求。未验证桌面宿主、实际密码框或文档写入。
 
 [CI #83](https://github.com/valuetodays/keyink/actions/runs/52246959408) 在 Windows 固定工具链上无法为裸指针生成默认值，[CI #84](https://github.com/valuetodays/keyink/actions/runs/52247086929) 指出 FFI 字段类型不透明。改为显式空值与 c_void 指针后 [CI #85](https://github.com/valuetodays/keyink/actions/runs/52247206729) Windows 94/94、Ubuntu 92/92。随后增加焦点往返重入和宿主保留回调的回归。焦点通知与停用递增代次，过期检查不得继续进入视图判断。
+
+[PR #31](https://github.com/valuetodays/keyink/pull/31) [PR CI #86](https://github.com/valuetodays/keyink/actions/runs/52247451888) 和 [Main CI #87](https://github.com/valuetodays/keyink/actions/runs/52247674020) Windows 94/94，Ubuntu 92/92，合成校验各 6/6。main ab50f08cf6ad91f6cf73469bb1d58eaf124a6f23。
+
+## P03.04B2c 显式快照与同步上屏
+
+管理端在激活前通过 KeyInkBindSnapshot 提供已验证的有序 UTF-8 数据，首行 keyink-v1，随后每行一个编码和一个或多个按顺序排列的候选，Tab 分隔，限制 8 MiB。拒绝重复键、同码重复词及坏行，失败保留原快照。接口仅用于同一 STA 持有的本 DLL 主处理器，尚无自动安装或启动加载。无快照时继续透传。
+
+标准 Edit 通过焦点、样式和范围预检后，使用五笔 Driver，五项一页，手动确认，顶字取当前页首项。暂只路由无修饰键，修饰组合和 Caps Lock 透传。焦点或上下文变化撤销旧组合。同步写会话在新 cookie 内重新检查原上下文与权限，通过 [InsertTextAtSelection](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinsertatselection-inserttextatselection) 提交 UTF-16。写入拒绝允许手动重选，权限丢失撤销组合。没有异步降级。此阶段用隐藏 Edit 窗口和模拟 TSF 文档测试，未接入候选窗口、系统注册和普通应用验收。

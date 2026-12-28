@@ -1,5 +1,6 @@
 //! Read-only TSF access checks on the owning STA. Never inspect document text.
 mod scope;
+pub(super) use scope::insert;
 
 use super::*;
 use keyink_windows::Access;
@@ -80,6 +81,7 @@ pub(super) unsafe fn inspect(
     manager: This,
     context: This,
     client: u32,
+    cookie: Option<u32>,
 ) -> Option<Access> {
     let epoch = keys.epoch.load(Ordering::Acquire);
     let thread = unsafe { Owned::get(manager, &THREAD) }.ok()?;
@@ -106,7 +108,10 @@ pub(super) unsafe fn inspect(
     if keys.epoch.load(Ordering::Acquire) != epoch {
         return None;
     }
-    let access = unsafe { scope::check(context, client) };
+    let access = match cookie {
+        Some(ec) => unsafe { scope::read(context, ec) }?,
+        None => unsafe { scope::check(context, client) },
+    };
     if keys.epoch.load(Ordering::Acquire) != epoch {
         return None;
     }
