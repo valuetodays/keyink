@@ -49,6 +49,15 @@ try {
                 if ($child.ExitCode -ne 73) {
                     throw "Missing interruption checkpoint ($build/$step)"
                 }
+                $detected = $false
+                try {
+                    & (Join-Path $PSScriptRoot 'check-trial.ps1') -RegistrationOnly
+                } catch {
+                    $detected = $_.Exception.Message -eq 'REGISTRATION_EXISTS'
+                }
+                if (-not $detected) {
+                    throw 'Preflight missed a partial installation'
+                }
                 $env:KEYINK_TEST_TRANSACTION = [Guid]::NewGuid().ToString('N')
                 $foreign = Start-Process -FilePath $program -ArgumentList $build, 'recover' -NoNewWindow -Wait -PassThru
                 if ($foreign.ExitCode -ne 74) {
@@ -70,6 +79,8 @@ try {
                 if ($LASTEXITCODE -ne 0) {
                     throw "Residual class ($build/$step)"
                 }
+                & (Join-Path $PSScriptRoot 'check-trial.ps1') -RegistrationOnly
+                Write-Output "P03.07C build=$build step=$step conflict/clean OK"
                 Write-Output "P03.06D build=$build step=$step interrupted/foreign-refused/build-refused/recovered/repeated/absent OK"
             }
         }

@@ -12,6 +12,7 @@
 | P03.06 | 注册恢复和宿主矩阵 | 独立标识、回滚、宿主重启、实机输入和清理 |
 | P03.07A | 外置快照 | 正式 DLL 自动发现、完整性检查、基础回退与按键透传 |
 | P03.07B | 本地试用目录 | 只读编译、可选扩展、拒绝覆盖、正式 DLL 回放 |
+| P03.07C | 只读预检 | 注册冲突、DLL 类型和快照完整性 |
 
 ## P03.01–03 约定
 
@@ -226,3 +227,17 @@ pwsh -NoProfile -File scripts/prepare-trial.ps1 -Source D:\dict\wubi86.dict.yaml
 最多 32 个源包，额外生成 keyink.snapshot。管理端独立命令为 `keyink-pack SOURCE NEW_DIRECTORY [PACKAGE_DIRECTORY ...]`。仅接受固定 SHA-256 的原表，整批编译失败时退出非零，不修改原表和旧目录。CLI 只写快照，避免让运行中的 DLL 读取正在写入的目录。脚本不切换已注册的版本，异常断电可能留下暂存目录。首次加载异步完成，试用目录不等同于可安装版本。
 
 [专项 CI #129](https://github.com/valuetodays/keyink/actions/runs/52266655738) 提交 `156987ed116ba369d3d156f65eb991623b3e5fb5`，Windows 2022 x64 在含空格的独立目录生成两套 Release 文件。无包时 qvlf 读回急转，显式选择一个合成包后读回键墨。两份基础快照 SHA-256 相同，覆盖已有目录返回失败，原目录重新读回急转，原表摘要未变。脚本首次运行 11,326 ms，第二次 395 ms，包含不同的构建缓存状态，不作为词库编译或首键耗时比较。移除临时原表下载步骤。常规 CI 使用合成数据覆盖纯基础、优先级、重复包和原表摘要拒绝、写入及旧目录保护。
+
+[PR #44](https://github.com/valuetodays/keyink/pull/44) 合并至 `e058d3ac546df89acb1aaa3e64d939270c128df8`。[Main CI #131](https://github.com/valuetodays/keyink/actions/runs/52267259194) Windows 102/102、Ubuntu 99/99，各合成 6/6。
+
+## P03.07C 安装前只读预检
+
+在 Windows x64 PowerShell 7 运行，无需管理员写入权限。
+
+```powershell
+pwsh -NoProfile -File scripts/check-trial.ps1 -Directory D:\trial\v1
+```
+
+只检查当前机器与用户的 64 位 COM 和 TIP 冲突，可改用 `-RegistrationOnly`。使用 [OpenSubKey](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.opensubkey) 只读访问。出现 REGISTRATION_EXISTS 时保留已有配置，REGISTRY_UNREADABLE 表示无法确认。不会自动清理。
+
+目录模式额外要求固定本地盘、非重解析点目录与文件。通过 PEReader 读取 DLL 头，要求 x64 PE32+ DLL。可用 -ExpectedDllSha256 与独立可信摘要比对。基础快照必需，扩展快照可选，存在时必须通过大小、SHA-256、UTF-8、文件头和末尾换行检查。失败只返回类别，含 DIRECTORY_INVALID、DLL_INVALID、BASE_INVALID、ACTIVE_INVALID。此检查不加载 DLL，不解析所有编码语义，也不验证数字签名或替代真实宿主输入回放。目标目录和父目录应可信且静止。
