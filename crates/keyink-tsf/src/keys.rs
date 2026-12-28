@@ -1,6 +1,7 @@
 //! STA only. The owner is pinned by the advised sink until unsubscription.
 mod context;
 mod engine;
+mod keyboard;
 mod loader;
 
 use super::*;
@@ -37,7 +38,7 @@ pub(super) static TABLE: SinkTable = SinkTable {
     },
     focus,
     test_down: predict,
-    test_up: pass,
+    test_up: predict_up,
     down: inspect,
     up: release_key,
     preserved,
@@ -201,25 +202,46 @@ unsafe extern "system" fn focus(sink: This, foreground: i32) -> i32 {
 
 // SAFETY: TSF borrows both interfaces for this callback. Guard reentry
 // without holding a mutex during host calls. Keep only an opaque focus token.
-unsafe extern "system" fn predict(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
-    unsafe { route(s, c, k, e, Phase::Test) }
+unsafe extern "system" fn predict(s: This, c: This, vk: usize, lp: isize, e: *mut i32) -> i32 {
+    unsafe { route(s, c, Stroke::new(vk, lp, Phase::Test), e) }
 }
 
-unsafe extern "system" fn inspect(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
-    unsafe { route(s, c, k, e, Phase::Down) }
+unsafe extern "system" fn predict_up(s: This, c: This, vk: usize, lp: isize, e: *mut i32) -> i32 {
+    unsafe { route(s, c, Stroke::new(vk, lp, Phase::TestUp), e) }
 }
 
-unsafe extern "system" fn release_key(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
-    unsafe { route(s, c, k, e, Phase::Up) }
+unsafe extern "system" fn inspect(s: This, c: This, vk: usize, lp: isize, e: *mut i32) -> i32 {
+    unsafe { route(s, c, Stroke::new(vk, lp, Phase::Down), e) }
 }
 
+unsafe extern "system" fn release_key(s: This, c: This, vk: usize, lp: isize, e: *mut i32) -> i32 {
+    unsafe { route(s, c, Stroke::new(vk, lp, Phase::Up), e) }
+}
+
+#[derive(Clone, Copy)]
 enum Phase {
     Test,
+    TestUp,
     Down,
     Up,
 }
 
-unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, phase: Phase) -> i32 {
+#[derive(Clone, Copy)]
+struct Stroke {
+    vk: usize,
+    flags: isize,
+    phase: Phase,
+}
+
+impl Stroke {
+    fn new(vk: usize, flags: isize, phase: Phase) -> Self {
+        Self { vk, flags, phase }
+    }
+}
+
+unsafe fn route(s: This, ctx: This, stroke: Stroke, e: *mut i32) -> i32 {
+    let phase = stroke.phase;
+    let vk = stroke.vk;
     let hr = unsafe { pass(s, ctx, 0, 0, e) };
     if hr != S_OK {
         return hr;
@@ -227,6 +249,9 @@ unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, phase: Phase) -> i32
     let keys = unsafe { &(*owner(s)).keys };
     if ctx.is_null() {
         keys.invalidate();
+        return S_OK;
+    }
+    if matches!(phase, Phase::TestUp) && !stroke.shift() {
         return S_OK;
     }
     let manager = keys.manager.load(Ordering::Acquire);
@@ -251,8 +276,8 @@ unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, phase: Phase) -> i32
                 engine = engine::Engine::from_data(data.clone());
             }
         }
-        let release = matches!(phase, Phase::Up);
-        let test = matches!(phase, Phase::Test);
+        let release = matches!(phase, Phase::Up) && !stroke.shift();
+        let down = matches!(phase, Phase::Down);
         let access = if release {
             None
         } else {
@@ -265,8 +290,8 @@ unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, phase: Phase) -> i32
             } else if access == Some(keyink_windows::Access::Editable)
                 && epoch == keys.epoch.load(Ordering::Acquire)
             {
-                consumed = unsafe { input.dispatch(owner(s), ctx, client, vk, test) };
-                if !test && consumed && epoch == keys.epoch.load(Ordering::Acquire) {
+                consumed = unsafe { input.dispatch(owner(s), ctx, client, stroke) };
+                if down && consumed && epoch == keys.epoch.load(Ordering::Acquire) {
                     unsafe { input.present(keys, ctx, client, vk, false) };
                 }
             } else {

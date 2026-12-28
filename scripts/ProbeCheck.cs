@@ -467,7 +467,120 @@ public static class ProbeCheck {
         return bounds;
     }
 
-    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish) {
+    [DllImport("user32.dll")]
+    private static extern bool GetKeyboardState([Out] byte[] keys);
+    [DllImport("user32.dll")]
+    private static extern bool SetKeyboardState(byte[] keys);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern short VkKeyScanW(ushort ch);
+
+    private static void KeyboardReplay(Context ctx, IntPtr ptr, IntPtr sink, Action<uint> press) {
+        var saved = new byte[256];
+        Check(GetKeyboardState(saved), "save keyboard");
+        var test = Slot<KeyCall>(sink, 4);
+        var testUp = Slot<KeyCall>(sink, 5);
+        var down = Slot<KeyCall>(sink, 6);
+        var up = Slot<KeyCall>(sink, 7);
+        var focus = Slot<FocusCall>(sink, 3);
+        void State(params int[] held) {
+            var keys = new byte[256];
+            foreach (int vk in held) {
+                keys[vk] = (byte)(vk == 20 ? 1 : 128);
+            }
+            Check(SetKeyboardState(keys), "set keyboard");
+        }
+        void Pass(uint vk) {
+            Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int a) == 0 && a == 0,
+                "shortcut test");
+            Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int b) == 0 && b == 0,
+                "shortcut down");
+        }
+        void Begin(uint vk = 16) {
+            State(16, vk == 161 ? 161 : 160);
+            Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int a) == 0 && a == 0,
+                "shift down belongs to host");
+        }
+        void End(bool eligible, uint vk = 16) {
+            State();
+            for (int i = 0; i < 2; i++) {
+                Check(testUp(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int a) == 0
+                    && a == (eligible ? 1 : 0), "shift up prediction");
+            }
+            Check(up(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int b) == 0 && b == 0,
+                "host receives shift release");
+        }
+        void Mark(char ch, bool consume) {
+            int mapping = VkKeyScanW(ch);
+            Check(mapping >= 0 && (mapping >> 8) <= 1, "test layout requires plain or shifted mark");
+            bool shifted = (mapping & 256) != 0;
+            uint vk = (uint)(mapping & 255);
+            if (shifted) {
+                Begin();
+            }
+            if (consume) {
+                press(vk);
+            } else {
+                Pass(vk);
+            }
+            if (shifted) {
+                End(false);
+            }
+        }
+        try {
+            State();
+            press(65);
+            Begin();
+            Check(test(sink, ptr, (UIntPtr)16, (IntPtr)(1 << 30), out int repeat) == 0
+                && repeat == 0, "shift auto-repeat");
+            Panel(ctx, true);
+            End(true);
+            End(false);
+            Panel(ctx, false);
+            Pass(65);
+            Mark(',', false);
+            Begin(161);
+            End(true, 161);
+            foreach (int key in new int[] {17, 18, 91, 92, 20}) {
+                press(65);
+                State(key);
+                Pass(67);
+                State();
+                Panel(ctx, false);
+                Pass(32);
+            }
+            Begin();
+            Pass(65);
+            End(false);
+            Begin(160);
+            Begin(161);
+            End(false, 161);
+            End(false, 160);
+            Begin();
+            Check(focus(sink, 0) == 0 && focus(sink, 1) == 0, "shift focus reset");
+            End(false);
+            Check(ctx.Writes == 0, "shortcuts must not write");
+            foreach (char ch in ",.?!;:()") {
+                Mark(ch, true);
+            }
+            press(65);
+            press(34);
+            Mark('!', true);
+            press(66);
+            Mark(',', false);
+            Mark('/', false);
+            Panel(ctx, false);
+            const string expected = "，。？！；：（）己！";
+            var readback = new System.Text.StringBuilder(32);
+            Check(ctx.Writes == 9 && ctx.Written == expected
+                && GetWindowTextW(ctx.Window, readback, 32) == expected.Length
+                && readback.ToString() == expected, "punctuation readback");
+            Console.WriteLine("P03.08AB shift/chords/focus/eight-marks/page/no-match OK");
+        } finally {
+            Check(SetKeyboardState(saved), "restore keyboard");
+        }
+    }
+
+    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish, bool keyboard = false) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
@@ -489,6 +602,10 @@ public static class ProbeCheck {
                 parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             SetFocus(ctx.Window);
             Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
+            if (keyboard) {
+                KeyboardReplay(ctx, ptr, sink, Press);
+                return;
+            }
             if (publish != null) {
                 var testUp = Slot<KeyCall>(sink, 5);
                 var pendingUp = Slot<KeyCall>(sink, 7);
@@ -908,6 +1025,9 @@ public static class ProbeCheck {
                     }
                 }
                 CheckAccess(test);
+                if (snapshot == null && automatic == null) {
+                    Replay(test, null, false, null, null, null, true);
+                }
                 Replay(test, snapshot, extended, () => {
                     Check(stop(obj) == 0 && test.Current == IntPtr.Zero && unload() == 1, "stop pending");
                     Check(start(obj, manager, client) == 0, "restart with pending request");
