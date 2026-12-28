@@ -46,7 +46,6 @@ struct Scope {
 
 // VARIANT has an eight-byte tag header followed by a two-pointer union.
 #[repr(C, align(8))]
-#[derive(Default)]
 struct Variant {
     header: [u16; 4],
     data: [This; 2],
@@ -103,7 +102,10 @@ unsafe fn read(ctx: This, cookie: u32) -> Option<Access> {
     }
     let property = Owned(raw.cast());
     let get = unsafe { (*table::<Property>(property.0)).value };
-    let mut value = Variant::default();
+    let mut value = Variant {
+        header: [0; 4],
+        data: [ptr::null_mut(); 2],
+    };
     if unsafe { get(property.0, cookie, range.0, &mut value) } != S_OK
         || value.header[0] != 13
         || value.data[0].is_null()
