@@ -187,7 +187,12 @@ public static class ProbeCheck {
             }
             var value = Marshal.PtrToStringUni(text, length);
             // EM_REPLACESEL targets only the hidden test-owned Edit.
-            SendMessageW(Window, 0x00C2, IntPtr.Zero, value);
+            IntPtr buffer = Marshal.StringToHGlobalUni(value);
+            try {
+                SendMessageW(Window, 0x00C2, IntPtr.Zero, buffer);
+            } finally {
+                Marshal.FreeHGlobal(buffer);
+            }
             Written += value;
             return 0;
         }
@@ -395,7 +400,7 @@ public static class ProbeCheck {
     private delegate int Bind(IntPtr obj, byte[] bytes, UIntPtr length);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern IntPtr SendMessageW(IntPtr window, uint msg, IntPtr arg, string text);
+    private static extern IntPtr SendMessageW(IntPtr window, uint msg, IntPtr arg, IntPtr text);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetWindowTextW(IntPtr window, System.Text.StringBuilder output, int size);
 
@@ -406,14 +411,19 @@ public static class ProbeCheck {
         var test = Slot<KeyCall>(sink, 4);
         var down = Slot<KeyCall>(sink, 6);
         var previous = GetFocus();
+        IntPtr parent = IntPtr.Zero;
         void Press(uint vk) {
             Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int predicted) == 0 && predicted == 1, "test key");
             Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int eaten) == 0 && eaten == 1, "down key");
         }
         try {
             manager.Top = ctx;
-            ctx.Window = CreateWindowExW(0, "Edit", "", 0x80000000, 0, 0, 40, 20,
+            parent = CreateWindowExW(0, "Static", "", 0x80000000, 0, 0, 640, 40,
                 IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            Check(parent != IntPtr.Zero, "hidden parent");
+            // WS_CHILD | ES_AUTOHSCROLL, owned by the hidden test window.
+            ctx.Window = CreateWindowExW(0, "Edit", "", 0x40000080, 0, 0, 640, 40,
+                parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             SetFocus(ctx.Window);
             Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
             if (snapshot != null) {
@@ -490,6 +500,9 @@ public static class ProbeCheck {
             SetFocus(previous);
             if (ctx.Window != IntPtr.Zero) {
                 DestroyWindow(ctx.Window);
+            }
+            if (parent != IntPtr.Zero) {
+                DestroyWindow(parent);
             }
             Marshal.Release(ptr);
         }
