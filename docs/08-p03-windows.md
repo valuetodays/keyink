@@ -62,3 +62,5 @@ Windows 两种构建逐轮注入模拟线程、文档和上下文，检查无顶
 任一密码、隐私或 PIN 范围优先拒绝。仅接受非空且全部属于默认、普通文本、聊天的范围（最多 64 项）。其后仍要求标准 Edit 控件、窗口焦点和样式检查通过。外层请求或会话状态不确定、未知范围和未提供属性一律透传。通过预检不等于取得写权限，暂不消费按键。正式写入必须在编辑回调内重新核对文档与权限。
 
 验证用合成 COM 选区、属性与范围数组，覆盖混合范围和拒绝请求。未验证桌面宿主、实际密码框或文档写入。
+
+[CI #83](https://github.com/valuetodays/keyink/actions/runs/52246959408) 在 Windows 固定工具链上无法为裸指针生成默认值，[CI #84](https://github.com/valuetodays/keyink/actions/runs/52247086929) 指出 FFI 字段类型不透明。改为显式空值与 c_void 指针后 [CI #85](https://github.com/valuetodays/keyink/actions/runs/52247206729) Windows 94/94、Ubuntu 92/92。随后增加焦点往返重入和宿主保留回调的回归。焦点通知与停用递增代次，过期检查不得继续进入视图判断。

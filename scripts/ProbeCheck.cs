@@ -160,10 +160,25 @@ public static class ProbeCheck {
         public int[] Types = new int[] { 57 };
         public int Requests, Reads;
         public bool Denied;
+        public Action DuringRead;
+        public IntPtr Retained;
+        public void CheckLate() {
+            try {
+                Check(Slot<ReadSession>(Retained, 3)(Retained, 123) < 0, "late callback");
+            } finally {
+                Marshal.Release(Retained);
+                Retained = IntPtr.Zero;
+            }
+        }
         public int Request(uint client, IntPtr edit, uint flags, out int result) {
             Requests++;
             result = -1;
-            if (client != 42 || flags != 3 || Denied) {
+            if (Denied) {
+                Marshal.AddRef(edit);
+                Retained = edit;
+                return -1;
+            }
+            if (client != 42 || flags != 3) {
                 return -1;
             }
             result = Slot<ReadSession>(edit, 3)(edit, 123);
@@ -199,6 +214,7 @@ public static class ProbeCheck {
         }
         public int Scopes(out IntPtr values, out uint count) {
             Reads++;
+            DuringRead?.Invoke();
             count = (uint)Types.Length;
             values = Marshal.AllocCoTaskMem(Types.Length * 4);
             Marshal.Copy(Types, 0, values, Types.Length);
@@ -310,7 +326,16 @@ public static class ProbeCheck {
             }
             ctx.Denied = true;
             Pass();
+            ctx.CheckLate();
             Check(ctx.Requests == 9 && ctx.Reads == 8 && ctx.ViewCalls == 1, "scope gate");
+            ctx.Denied = false;
+            ctx.Types = new int[] { 57 };
+            ctx.DuringRead = () => {
+                focus(sink, 0);
+                focus(sink, 1);
+            };
+            Pass();
+            Check(ctx.Reads == 9 && ctx.ViewCalls == 1, "focus reentry");
         } finally {
             manager.Top = null;
             Marshal.Release(ptr);

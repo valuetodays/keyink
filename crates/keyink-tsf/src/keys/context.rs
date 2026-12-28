@@ -75,7 +75,13 @@ fn classify(edit: bool, style: u32) -> Access {
 // SAFETY: manager and context are borrowed live interfaces on this STA.
 // Hold independent references across reentrant calls and compare canonical
 // IUnknown pointers, never raw context addresses from an earlier callback.
-pub(super) unsafe fn inspect(manager: This, context: This, client: u32) -> Option<Access> {
+pub(super) unsafe fn inspect(
+    keys: &Keys,
+    manager: This,
+    context: This,
+    client: u32,
+) -> Option<Access> {
+    let epoch = keys.epoch.load(Ordering::Acquire);
     let thread = unsafe { Owned::get(manager, &THREAD) }.ok()?;
     let focus = unsafe { (*table::<ThreadApi>(thread.0)).get_focus };
     let doc = unsafe { child(thread.0, focus) }?;
@@ -97,7 +103,13 @@ pub(super) unsafe fn inspect(manager: This, context: This, client: u32) -> Optio
     if status.dynamic & 2 != 0 {
         return None;
     }
+    if keys.epoch.load(Ordering::Acquire) != epoch {
+        return None;
+    }
     let access = unsafe { scope::check(context, client) };
+    if keys.epoch.load(Ordering::Acquire) != epoch {
+        return None;
+    }
     if access != Access::Editable {
         return Some(access);
     }
@@ -114,6 +126,9 @@ pub(super) unsafe fn inspect(manager: This, context: This, client: u32) -> Optio
     let len = unsafe { GetClassNameW(window, name.as_mut_ptr(), 32) };
     let edit = len == 4 && name[..4].iter().copied().eq("Edit".encode_utf16());
     let style = unsafe { GetWindowLongW(window, -16) } as u32;
+    if keys.epoch.load(Ordering::Acquire) != epoch {
+        return None;
+    }
     match classify(edit, style) {
         Access::Unknown if edit && style != 0 => Some(access),
         other => Some(other),

@@ -92,6 +92,7 @@ pub(super) struct Keys {
     focused: AtomicBool,
     changing: AtomicBool,
     inspecting: AtomicBool,
+    epoch: AtomicU32,
 }
 
 // Called with the processor and manager borrowed for this STA invocation.
@@ -129,6 +130,7 @@ pub(super) unsafe fn stop(this: This) -> i32 {
     if keys.changing.swap(true, Ordering::AcqRel) {
         return E_UNEXPECTED;
     }
+    keys.epoch.fetch_add(1, Ordering::AcqRel);
     let manager = keys.manager.load(Ordering::Acquire);
     let client = obj.client.load(Ordering::Acquire);
     keys.focused.store(false, Ordering::Release);
@@ -148,6 +150,7 @@ pub(super) unsafe fn stop(this: This) -> i32 {
 
 unsafe extern "system" fn focus(sink: This, foreground: i32) -> i32 {
     let keys = unsafe { &(*owner(sink)).keys };
+    keys.epoch.fetch_add(1, Ordering::AcqRel);
     keys.focused.store(foreground != 0, Ordering::Release);
     S_OK
 }
@@ -170,7 +173,7 @@ unsafe extern "system" fn inspect(s: This, ctx: This, _: usize, _: isize, e: *mu
     }
     // Access is only a preflight. Do not consume a key before write support.
     let client = unsafe { (*owner(s)).client.load(Ordering::Acquire) };
-    let _ = unsafe { context::inspect(manager, ctx, client) };
+    let _ = unsafe { context::inspect(keys, manager, ctx, client) };
     keys.inspecting.store(false, Ordering::Release);
     S_OK
 }
