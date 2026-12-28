@@ -1,0 +1,158 @@
+//! Validate all v1 rows before publication. Only bounded rows are lazy.
+use keyink_core::session::Snapshot;
+use std::sync::OnceLock;
+
+struct Row {
+    key: [u8; 4],
+    start: u32,
+    end: u32,
+    items: OnceLock<Vec<String>>,
+}
+
+impl Row {
+    fn candidates(&self, body: &str) -> &[String] {
+        self.items.get_or_init(|| {
+            // Offsets come from fields in this exact, immutable UTF-8 body.
+            body[self.start as usize..self.end as usize]
+                .split('\t')
+                .map(str::to_owned)
+                .collect()
+        })
+    }
+}
+
+pub struct Data {
+    body: String,
+    rows: Vec<Row>,
+}
+
+fn key(code: &str) -> Option<[u8; 4]> {
+    if !(1..=4).contains(&code.len()) || !code.bytes().all(|b| (b'a'..=b'y').contains(&b)) {
+        return None;
+    }
+    let mut key = [0; 4];
+    key[..code.len()].copy_from_slice(code.as_bytes());
+    Some(key)
+}
+
+impl Data {
+    pub(super) fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        let body = std::str::from_utf8(bytes).ok()?;
+        let mut lines = body.lines();
+        if lines.next()? != "keyink-v1" {
+            return None;
+        }
+        // All possible one-to-four-key codes on the 25 ordinary keys.
+        let count = lines.clone().count();
+        if !(1..=406900).contains(&count) {
+            return None;
+        }
+        let mut rows = Vec::with_capacity(count);
+        let mut seen = Vec::new();
+        for line in lines {
+            let (code, items) = line.split_once('\t')?;
+            let packed = key(code)?;
+            seen.clear();
+            for item in items.split('\t') {
+                let invalid = item.trim().is_empty() || item.chars().any(char::is_control);
+                if invalid || item.chars().count() > 256 {
+                    return None;
+                }
+                seen.push(item);
+            }
+            seen.sort_unstable();
+            if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+                return None;
+            }
+            // Both slices refer to the same allocation, capped at 8 MiB.
+            let start = items.as_ptr() as usize - body.as_ptr() as usize;
+            let row = Row {
+                key: packed,
+                start: start as u32,
+                end: (start + items.len()) as u32,
+                items: OnceLock::new(),
+            };
+            if seen.len() > 32 || items.len() > 1024 {
+                row.candidates(body);
+            }
+            rows.push(row);
+        }
+        rows.sort_unstable_by_key(|row| row.key);
+        if rows.windows(2).any(|pair| pair[0].key == pair[1].key) {
+            return None;
+        }
+        Some(Self {
+            body: body.to_owned(),
+            rows,
+        })
+    }
+}
+
+impl Snapshot for Data {
+    fn lookup(&self, code: &str) -> &[String] {
+        let Some(packed) = key(code) else {
+            return &[];
+        };
+        match self.rows.binary_search_by_key(&packed, |row| row.key) {
+            Ok(i) => self.rows[i].candidates(&self.body),
+            Err(_) => &[],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owns_unsorted_input_and_caches_only_hits() {
+        let mut source = b"keyink-v1\r\nxyaa".to_vec();
+        source.extend_from_slice("\t𡎚\r\na\t乙\t甲".as_bytes());
+        let data = Data::decode(&source).unwrap();
+        source.fill(0);
+        for invalid in ["", "z", "a\0", "abcde", "汉", "xy"] {
+            assert!(data.lookup(invalid).is_empty());
+        }
+        assert!(data.rows.iter().all(|row| row.items.get().is_none()));
+        let first = data.lookup("a");
+        assert_eq!(first, ["乙", "甲"]);
+        assert!(std::ptr::eq(first, data.lookup("a")));
+        assert!(data.rows[1].items.get().is_none());
+        assert_eq!(data.lookup("xyaa"), ["𡎚"]);
+    }
+
+    #[test]
+    fn rejects_entire_snapshot_before_first_lookup() {
+        for bad in [
+            "a\t乙",
+            "b",
+            "c\t乙\t乙",
+            "aabcz\t甲",
+            "z\t甲",
+            "d\t  ",
+            "e\t甲\0",
+            "f\t甲\t",
+        ] {
+            let text = format!("keyink-v1\na\t甲\n{bad}\n");
+            assert!(Data::decode(text.as_bytes()).is_none());
+        }
+        assert!(Data::decode(b"keyink-v1\na\t\xff").is_none());
+        assert!(Data::decode(b"keyink-v1\n").is_none());
+        let text = format!("keyink-v1\na\t{}", "乙".repeat(257));
+        assert!(Data::decode(text.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn prepares_large_rows_before_publication() {
+        let words: Vec<_> = (0..33).map(|i| i.to_string()).collect();
+        let long = "𡎚".repeat(256);
+        let source = format!("keyink-v1\na\t{}\nb\t{long}\t甲\n", words.join("\t"));
+        let data = Data::decode(source.as_bytes()).unwrap();
+        assert!(data.rows.iter().all(|row| row.items.get().is_some()));
+        assert_eq!(data.lookup("a"), words);
+        assert_eq!(data.lookup("b")[0], long);
+    }
+}

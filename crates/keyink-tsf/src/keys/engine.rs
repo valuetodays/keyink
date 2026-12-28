@@ -1,22 +1,16 @@
 //! Snapshot binding occurs on the processor STA before activation.
+mod data;
+
 use super::*;
-use keyink_core::session::{Commit, Fifth, Outcome, Policy, Snapshot, Unique};
+pub(super) use data::Data;
+use keyink_core::session::{Commit, Fifth, Outcome, Policy, Unique};
 use keyink_windows::edits::{Driver, Reply, Step};
 use keyink_windows::{Access, Bridge, Focus, Key};
-use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 pub(super) type Batch = std::cell::Cell<Vec<keyink_windows::edits::Edit<Data>>>;
-
-pub(super) struct Data(BTreeMap<String, Vec<String>>);
-
-impl Snapshot for Data {
-    fn lookup(&self, code: &str) -> &[String] {
-        self.0.get(code).map_or(&[], Vec::as_slice)
-    }
-}
 
 pub(super) struct Engine {
     driver: Driver<Data>,
@@ -31,38 +25,7 @@ pub(super) struct Engine {
 
 impl Engine {
     pub(super) fn decode(bytes: &[u8]) -> Option<Arc<Data>> {
-        let mut lines = std::str::from_utf8(bytes).ok()?.lines();
-        if lines.next()? != "keyink-v1" {
-            return None;
-        }
-        let mut data = BTreeMap::new();
-        for line in lines {
-            let mut fields = line.split('\t');
-            let code = fields.next()?;
-            let ordinary = code.bytes().all(|b| (b'a'..=b'y').contains(&b));
-            if !(1..=4).contains(&code.len()) || !ordinary {
-                return None;
-            }
-            let mut seen = BTreeSet::new();
-            let mut items = Vec::new();
-            for item in fields {
-                if item.trim().is_empty()
-                    || item.chars().any(char::is_control)
-                    || item.chars().count() > 256
-                    || !seen.insert(item)
-                {
-                    return None;
-                }
-                items.push(item.to_owned());
-            }
-            if items.is_empty() || data.insert(code.to_owned(), items).is_some() {
-                return None;
-            }
-        }
-        if data.is_empty() {
-            return None;
-        }
-        Some(Arc::new(Data(data)))
+        Data::decode(bytes).map(Arc::new)
     }
 
     pub(super) fn from_data(data: Arc<Data>) -> Option<Self> {
