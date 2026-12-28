@@ -514,7 +514,11 @@ mod tests {
             page_size: 3,
             ..original
         };
-        let lock = File::options().read(true).share_mode(1).open(&path).unwrap();
+        let lock = File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
         assert!(next.save(&path).is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         assert_eq!(Settings::read(&path), Ok(original));
