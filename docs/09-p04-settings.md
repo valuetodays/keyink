@@ -19,7 +19,7 @@
 
 ## P04.01 文件与工具
 
-当前用户的 `%LOCALAPPDATA%\KeyInk\settings.json` 是唯一配置文件。[完整示例](../examples/settings.json) 可复制后手改。采用 JSON 一种格式，避免两个文件互相覆盖。UTF-8，上限 64 KiB，新版要求 `settings.version` 为整数 2。缺失的可选项使用默认值。未知字段、重复字段、非法值、错误类型或不支持的版本整体拒绝，禁止部分写入。文件缺失使用默认值。运行时解析失败保留原文件并按默认值工作。
+当前用户的 `%LOCALAPPDATA%\KeyInk\settings.json` 是唯一配置文件。[完整示例](../examples/settings.json) 可复制后手改。采用 JSON 一种格式，避免两个文件互相覆盖。UTF-8，上限 64 KiB，新版要求 `settings.version` 为整数 2。缺失的可选项使用默认值。未知字段、重复字段、非法值、错误类型或不支持的版本整体拒绝，禁止部分写入。文件缺失使用默认值。首次读取解析失败保留原文件并按默认值工作。
 
 仓库根目录可运行 `cargo build --locked --release -p keyink-windows --bin keyink-settings`。在 PowerShell 进入 target/release 后，每条命令独立执行。
 
@@ -37,8 +37,8 @@
 
 [PR #55](https://github.com/valuetodays/keyink/pull/55) 合并至 `8e4553a4f35624132e85080ab852e3695f43cadc`。PR CI #164 格式检查失败，修复后 [#165](https://github.com/valuetodays/keyink/actions/runs/52290091371) Windows 118/118、Ubuntu 108/108。[独立 Main CI #166](https://github.com/valuetodays/keyink/actions/runs/52290610096) Windows 118/118、Ubuntu 108/108。
 
-- 通过 prepare-trial.ps1 新建的试用目录包含 keyink-settings.exe。配置独立于词库、DLL 和试用目录。修改只影响之后创建的处理器，请完全退出并重开目标应用。没有热重载。
-- 自动加载在后台一次性读取本机固定盘上的配置。读取失败或内容错误则整份回退到默认值，不改坏文件。显式绑定快照的 P03 诊断回放固定手动上屏、竖排，隔离用户偏好。
+- 通过 prepare-trial.ps1 新建的试用目录包含 keyink-settings.exe。配置独立于词库、DLL 和试用目录。P04.05 起支持后台更新。
+- 自动加载在后台读取本机固定盘上的配置。首次读取失败用默认值，热更新失败保留上次有效配置，不改坏文件。显式绑定快照的 P03 诊断回放固定手动上屏、竖排，隔离用户偏好。
 - 点号规则只跟踪当前上下文中上一个透传的数字键，不回读文档，不能推断点击移位、粘贴或光标前的任意文字。选词数字不触发规则。标点切换只影响当前处理器；英文标点在空闲时透传，组合时随候选提交。
 - 语言开关控制同一进程内的记忆，DLL 卸载后清空。不同进程分别维护，即使属于同一软件。关闭时失焦后恢复中文。运行中切换语言和标点不会反写配置文件。
 - 页大小与排版独立。横排按当前页等分，长词省略显示，提交完整文本。竖排至多十行（含编码栏），位置不足沿用隐藏策略。
@@ -91,7 +91,7 @@ Schema 包含中文说明、枚举、页大小范围和默认值。运行时不�
 在 Windows x64 运行 `cargo run --locked -p keyink-preferences`，或双击新建试用目录下的 `keyink-preferences.exe`。无需管理员权限、词库或注册。左侧按输入、标点、快捷键、候选窗分类，右侧对应九项偏好。用方向键切换分类，Tab 移动焦点。
 
 - 切换分类保留编辑内容。恢复默认值作用于所有分类的草稿。取消、Esc 或关闭窗口放弃修改。
-- 保存后关闭，写入完整 v2 JSON。请重新启动目标应用。CLI 仍提供校验、导入、导出。
+- 保存后关闭，写入完整 v2 JSON。自动加载的输入法会在空闲时更新。CLI 仍提供校验、导入、导出。
 - 文件损坏时拒绝编辑。先备份原件再修复。保存前重新读取并比较生效配置，发现变化时拒绝写入，请取消后重开。不检测纯排版变化，也不保证比较与替换之间的并发互斥。
 
 ### 选型与验证
@@ -118,7 +118,7 @@ Windows 下运行 `cargo test --locked -p keyink-preferences`，release 另加 `
 
 [PR #59](https://github.com/valuetodays/keyink/pull/59) 合并至 `ff83c9ae97f3ec9b2cff5b797738d6d96b6775d0`。[独立 Main CI #178](https://github.com/valuetodays/keyink/actions/runs/52320618483) Windows 124 次、Ubuntu 110 次测试通过。包含两轮设置窗口回放，桌面验收暂缓。
 
-打开 keyink-preferences.exe，搜索 `appearance` 或选择左侧外观分类。下方使用固定示例展示草稿，最多显示三个候选，空间不足时缩小。示例不读取真实输入、剪贴板或用户词库。重置与取消沿用原语义。保存后重新启动目标应用。
+打开 keyink-preferences.exe，搜索 `appearance` 或选择左侧外观分类。下方使用固定示例展示草稿，最多显示三个候选，空间不足时缩小。示例不读取真实输入、剪贴板或用户词库。重置与取消沿用原语义。保存后，后台刷新完成的输入法会从下一次空闲输入开始使用新设置。
 
 | 键名 | 默认值 | 可选值 |
 | --- | --- | --- |
@@ -136,3 +136,17 @@ Windows 下运行 `cargo test --locked -p keyink-preferences`，release 另加 `
 ### 验收
 
 `bash scripts/verify.sh` 覆盖默认值与 Schema、错误范围和颜色拒绝、配置往返、96/144/192 DPI 的大字号边界。Windows 增加配色通道、真实弹窗圆角与焦点、隐藏设置页预览、取消写入与保存重读。实机另验浅深配色、字体缺失、多屏缩放、圆角、预览与真实输入观感。
+
+## P04.05 配置热更新
+
+[PR #60](https://github.com/valuetodays/keyink/pull/60) 合并到 `ba426a9dde297e5bff23b30b7beb12bc68f597a1`。[Main CI #181](https://github.com/valuetodays/keyink/actions/runs/52324078904) Windows 129 次、Ubuntu 112 次测试通过，包含调试版和发布版设置预览。
+
+- 图形设置保存、CLI 导入或重置、直接编辑用户 JSON 均走同一通知路径。只更新偏好，不重新加载词库。已明确绑定诊断快照的回放继续使用固定策略。
+- Windows 本地固定盘使用 [目录变更通知](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findfirstchangenotificationw) 观察文件名、大小与写入时间，收到通知后重新布防并等待 35 毫秒合并连续写入。每 30 秒重建监听并复查。目录尚未建立或通知不可用时每秒重试。该间隔不代表端到端延迟保证。
+- 加载回调借助 [CallbackMayRunLong](https://learn.microsoft.com/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-callbackmayrunlong) 声明长等待。相同 DLL 下的处理器共享后台等待，不启动常驻服务。最后一个处理器释放后停止，沿用模块延迟释放保护。若无法创建停止事件，仅提供启动时的配置。
+- 在下一次空闲按键预测应用已发布的配置。组合、等待提交、未完成的 Shift 和标点预测保持原策略。保留当前语言，只有初始标点偏好发生变化时才重设标点模式。当前组合持续顶字时可能推迟到组合清空。
+- 删除、损坏、访问失败时保留上一次有效设置。请使用重置命令恢复默认。修正文件后自动恢复。冷启动缺文件使用默认值。编辑器自身的草稿与外部冲突检查不变。
+
+### 可重放验收
+
+在 Windows x64 运行 `bash scripts/verify.sh`。仅测试构建导出配置变更与拒绝计数，正式 DLL 必须不存在。临时目录中按 QV，原子替换为手动确认，等待发布后继续 LF，旧组合仍自动提交。再次输入则需手动提交。写入非法页大小应继续手动确认。等待宿主写入期间恢复自动提交，验证没有重复或遗漏，切至英文后再改配置并验证语言保持。释放后检查模块卸载。桌面软件和多进程时延待实机验证。

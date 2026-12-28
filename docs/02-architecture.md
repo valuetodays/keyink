@@ -65,3 +65,5 @@ Linux 适配候选为 [Fcitx 5](https://fcitx-im.org/wiki/Develop_an_simple_inpu
 P04.03B 使用独立的 Rust 可执行程序 keyink-preferences 和 Windows 标准对话框控件。FFI 仅用于窗口创建、控件操作、消息循环、系统目录和文件选择对话框。窗口线程持有编辑草稿，回调仅传递整数命令。与 CLI 共用 keyink-windows 的 Settings 类型和读写路径，不在 TSF DLL 中初始化设置界面。
 
 P04.04 将 Windows 位图绘制、圆角区域和窗口所有权提取到 keyink-render。TSF 使用无焦点弹窗，设置工具在自己的子窗口中显示固定样本。二者共用渲染和布局，无需在编辑器中装入输入法 DLL。读配置和校验沿用原路径。
+
+P04.05 自动加载路径按 DLL 实例共享 settings.json 目录通知。首个加载回调在模块引用保护下等待通知，最后一个使用者释放后发出停止信号。后台解析成功才发布完整配置，按键预测通过 try_lock 复制内存值，争用时沿用旧值。只在空闲边界替换输入策略，不改变词库快照与焦点身份。

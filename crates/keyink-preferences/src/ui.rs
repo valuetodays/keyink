@@ -208,7 +208,7 @@ impl<'a> Editor<'a> {
         editor.refresh()?;
         editor
             .dialog
-            .text(STATUS, "保存后，请完全退出并重新打开目标应用。");
+            .text(STATUS, "保存后自动更新，正在输入的编码仍沿用原设置。");
         Ok(editor)
     }
 

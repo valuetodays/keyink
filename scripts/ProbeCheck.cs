@@ -528,6 +528,61 @@ public static class ProbeCheck {
         }
         try {
             State();
+            if (settingsCase == 5) {
+                void Replace(string json, bool valid) {
+                    var path = System.IO.Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),
+                        "KeyInk", "settings.json");
+                    var temp = path + ".new";
+                    var counter = valid ? changed : rejected;
+                    uint before = counter();
+                    System.IO.File.WriteAllText(temp, json);
+                    System.IO.File.Move(temp, path, true);
+                    Check(System.Threading.SpinWait.SpinUntil(() => counter() != before, 10000),
+                        "reload publication");
+                }
+                void TypeWord() {
+                    foreach (char key in "QVLF") {
+                        press(key);
+                    }
+                }
+                const string manual = "{\"settings.version\":2,\"input.autoCommitUnique\":false}";
+                const string auto = "{\"settings.version\":2,\"input.autoCommitUnique\":true}";
+                press(81);
+                press(86);
+                Replace(manual, true);
+                press(76);
+                press(70);
+                Check(ctx.Writes == 1 && ctx.Written == "键墨", "reload pinned original");
+                Panel(ctx, false);
+                TypeWord();
+                Panel(ctx, true);
+                Check(ctx.Writes == 1, "reload next manual");
+                press(32);
+                Replace("{\"settings.version\":2,\"candidate.pageSize\":0}", false);
+                TypeWord();
+                Panel(ctx, true);
+                Check(ctx.Writes == 2, "reload keep last good");
+                ctx.QueueWrite = true;
+                press(32);
+                Check(ctx.Retained != IntPtr.Zero, "reload queued");
+                Replace(auto, true);
+                ctx.CompleteWrite();
+                ctx.QueueWrite = false;
+                TypeWord();
+                Panel(ctx, false);
+                Check(ctx.Writes == 4 && ctx.Written == "键墨键墨键墨键墨", "reload recovery");
+                Begin();
+                End(true);
+                Replace(manual, true);
+                Pass(81, "reload preserves English");
+                Begin();
+                End(true);
+                TypeWord();
+                Panel(ctx, true);
+                press(27);
+                Panel(ctx, false);
+                return;
+            }
             if (settingsCase == 4) {
                 Mark('.', false);
                 foreach (char key in "AAAAQ") {
@@ -1247,12 +1302,24 @@ public static class ProbeCheck {
 
     [ThreadStatic]
     private static int settingsCase;
+    [ThreadStatic]
+    private static Counter changed;
+    [ThreadStatic]
+    private static Counter rejected;
 
     public static void RunSettings(string path, Guid service, int mode) {
         try {
             settingsCase = mode;
-            RunAutomatic(path, service, "急转");
+            if (mode == 5) {
+                RunCase(path, service, null, false, "键墨", true);
+                Check(System.Threading.SpinWait.SpinUntil(() => GetModuleHandleW(path) == IntPtr.Zero,
+                    10000), "reload watcher pinned DLL after release");
+            } else {
+                RunAutomatic(path, service, "急转");
+            }
         } finally {
+            changed = null;
+            rejected = null;
             settingsCase = 0;
         }
     }
@@ -1436,10 +1503,20 @@ public static class ProbeCheck {
                 "test gate isolation");
             Check(NativeLibrary.TryGetExport(module, "KeyInkTestStarted", out _) == gated,
                 "worker counter isolation");
+            Check(NativeLibrary.TryGetExport(module, "KeyInkTestChanges", out var changes) == gated,
+                "reload change export isolation");
+            Check(NativeLibrary.TryGetExport(module, "KeyInkTestRejects", out var rejects) == gated,
+                "reload rejection export isolation");
             Action releaseGate = null;
             if (gated) {
                 var gate = Marshal.GetDelegateForFunctionPointer<ReleaseGate>(address);
-                releaseGate = () => gate();
+                if (settingsCase == 5) {
+                    changed = Marshal.GetDelegateForFunctionPointer<Counter>(changes);
+                    rejected = Marshal.GetDelegateForFunctionPointer<Counter>(rejects);
+                    gate();
+                } else {
+                    releaseGate = () => gate();
+                }
             }
             try {
                 ExerciseProcessor(getClass, unload, service, module, snapshot, extended, automatic, releaseGate);
