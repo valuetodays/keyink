@@ -36,7 +36,7 @@ try {
             throw 'Missing or invalid registered sample'
         }
         $rows += [pscustomobject]@{
-            activate_us = [long]$Matches[1]
+            profile_us = [long]$Matches[1]
             ready_us = [long]$Matches[2]
             private_delta_kib = [long]$Matches[3]
             working_delta_kib = [long]$Matches[4]
@@ -47,7 +47,7 @@ try {
             throw 'Registered sample cleanup failed'
         }
     }
-    foreach ($metric in 'activate_us', 'ready_us', 'private_delta_kib', 'working_delta_kib') {
+    foreach ($metric in 'profile_us', 'ready_us', 'private_delta_kib', 'working_delta_kib') {
         $values = @($rows | ForEach-Object { $_.$metric } | Sort-Object)
         $stats = foreach ($q in 50,95,99,100) {
             $rank = [int][math]::Ceiling($Samples * $q / 100)

@@ -470,7 +470,7 @@ Memory memory_sample() {
         static_cast<long long>(counters.WorkingSetSize / 1024)};
 }
 
-// One activation per fresh process. Registration and COM creation are
+// One activation per fresh process. Registration and initial COM creation are
 // deliberately outside the measured interval. No KeyInkBindSnapshot call.
 void measure_registered(const std::wstring& dll) {
     Registration transaction;
@@ -481,11 +481,6 @@ void measure_registered(const std::wstring& dll) {
     TfClientId app = TF_CLIENTID_NULL;
     check(manager->Activate(&app), "sample thread activation");
     ThreadGuard thread{manager.Get()};
-    ComPtr<ITfClientId> ids;
-    check(manager.As(&ids), "client id manager");
-    TfClientId client = TF_CLIENTID_NULL;
-    check(ids->GetClientId(service, &client), "sample client id");
-    require(client != TF_CLIENTID_NULL, "empty client id");
     ComPtr<ITfTextInputProcessor> processor;
     check(CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(&processor)), "sample processor");
@@ -495,30 +490,37 @@ void measure_registered(const std::wstring& dll) {
     const DWORD size = GetModuleFileNameW(module, path, 32768);
     require(size > 0 && size < 32768 && std::filesystem::equivalent(path, dll),
         "wrong sample module");
-    using Status = HRESULT (WINAPI*)(ITfTextInputProcessor*);
-    const auto address = GetProcAddress(module, "KeyInkSnapshotStatus");
+    using Status = DWORD (WINAPI*)();
+    const auto address = GetProcAddress(module, "KeyInkReadyCount");
     require(address != nullptr, "missing snapshot status");
     Status status = nullptr;
     static_assert(sizeof(status) == sizeof(address));
     std::memcpy(&status, &address, sizeof(status));
 
     using Clock = std::chrono::steady_clock;
+    ActiveProfile activation;
+    require(status() == 0, "unexpected prior publication");
     const Memory before = memory_sample();
     const auto begin = Clock::now();
-    check(processor->Activate(manager.Get(), client), "sample processor activation");
+    activation.start();
     const auto activated = Clock::now();
-    HRESULT ready = status(processor.Get());
+    DWORD ready = status();
     while (ready == 0 && Clock::now() - begin < std::chrono::seconds(10)) {
         Sleep(1);
-        ready = status(processor.Get());
+        ready = status();
     }
     const auto observed = Clock::now();
     const Memory after = memory_sample();
-    check(processor->Deactivate(), "sample processor deactivation");
+    ComPtr<ITfKeystrokeMgr> keyboard;
+    check(manager.As(&keyboard), "sample keystroke manager");
+    CLSID foreground{};
+    check(keyboard->GetForeground(&foreground), "sample foreground");
+    require(foreground == service, "wrong sample foreground service");
+    activation.stop();
     processor.Reset();
     check(manager->Deactivate(), "sample thread deactivation");
     thread.manager = nullptr;
-    require(ready == 1, "automatic snapshot unavailable");
+    require(ready > 0, "automatic snapshot unavailable");
     require(transaction.remove(), "sample rollback");
     transaction.clean_state();
     const auto micros = [](Clock::duration elapsed) {

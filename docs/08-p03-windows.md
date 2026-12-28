@@ -247,6 +247,9 @@ pwsh -NoProfile -File scripts/check-trial.ps1 -Directory D:\trial\v1
 
 ## P03.07D 注册服务的首次加载
 
-在一次性 GitHub 托管 Windows x64 runner 中，scripts/measure-trial.ps1 将基础快照独占复制到 Release DLL 目录。拒绝覆盖和额外活动快照。每个样本启动新进程，注册产品，使用 CoCreateInstance 和真实 TSF 线程管理器及 [GetClientId](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfclientid-getclientid)，由测试宿主显式调用处理器 Activate。不手动绑定词库。就绪后停用并反注册，再用另一进程验证类不存在。常规 CI 仅做一轮合成样本，固定原表专项使用 test-full-dictionary.ps1 的 -MeasureRegistered 开关。
+在一次性 GitHub 托管 Windows x64 runner 中，scripts/measure-trial.ps1 将基础快照独占复制到 Release DLL 目录。拒绝覆盖和额外活动快照。每个样本启动新进程，注册产品，先创建 COM 对象保持模块存活，再通过 ActiveProfile.start 让 Windows 激活服务。检查前台服务 CLSID 和模块只读计数 KeyInkReadyCount 从零变为正数。仅在后台自动加载成功并发布结果后递增，不能用于判断指定实例当前是否仍就绪。不手动绑定词库。就绪后停用并反注册，再用另一进程验证类不存在。常规 CI 仅做一轮合成样本，固定原表专项使用 test-full-dictionary.ps1 的 -MeasureRegistered 开关。
 
-计时从 Activate 调用前到其返回，以及从同一起点到首次观察就绪。轮询间隔请求 1 ms，调度延迟包含在观测值中。注册、COM 创建、首次按键和显示不计入。用 [PROCESS_MEMORY_COUNTERS_EX](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex) 分别记录激活前与观察就绪时进程私有提交量及工作集的差值，单位 KiB，包含线程池等开销，不代表峰值或稳定驻留量。无显示测点，不涉及缩放。每个新进程不预热，操作系统缓存不清空。按最近秩统计，失败直接中止，无性能门槛。
+计时从 ActiveProfile.start 调用前到其返回，以及从同一起点到首次观察就绪。轮询间隔请求 1 ms，调度延迟包含在观测值中。配置准备及必要的临时语言匹配计入。注册、初始 COM 创建、首次按键和显示不计入。用 [PROCESS_MEMORY_COUNTERS_EX](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex) 分别记录激活前与观察就绪时进程私有提交量及工作集的差值，单位 KiB，包含线程池等开销，不代表峰值或稳定驻留量。无显示测点，不涉及缩放。每个新进程不预热，操作系统缓存不清空。按最近秩统计，失败直接中止，无性能门槛。
+
+
+[PR CI #134](https://github.com/valuetodays/keyink/actions/runs/52269345826) 合成样本中，宿主自行调用处理器 Activate 返回 0x80070057。改为沿用注册回归的系统激活流程。
