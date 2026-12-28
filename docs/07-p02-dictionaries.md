@@ -59,8 +59,12 @@ Package::read 限量读取，Package::parse 对同一份内存字节验摘要和
 
 模拟中断、坏词条、歧义、跨线程旧读者和会话中途更新。未模拟真实断电、磁盘满、多进程同时写入或恶意修改。基础表更换的跨版本迁移仍待验证。摘要只能检测内容不一致。
 
-第 6 节 DICT-01 校验后可在仓库根目录运行以下独立回放，使用固定公开原表和临时合成词库。校验输入到一半启用词库、下次起码选词、一次性提交和停用恢复。常规 CI 只使用合成数据。
+完成 [DICT 文档](04-dict-research.md) 第 6 节 DICT-01 校验后可在仓库根目录运行以下独立回放，使用固定公开原表和临时合成词库。校验输入到一半启用词库、下次起码选词、一次性提交和停用恢复。常规 CI 只使用合成数据。
 
 ```bash
 cargo run --locked --release -p keyink-dict --example replay -- "/path/to/wubi86.dict.yaml"
 ```
+
+2026-12-28 · [CI #69](https://github.com/valuetodays/keyink/actions/runs/52233501414) 指出目录过滤格式问题。修正并明确原页非空断言后，[专项 CI #70](https://github.com/valuetodays/keyink/actions/runs/52233587575) head d8d5ea9536f40acfcbc0867f68107132a42705c7 Windows、Ubuntu 各 79/79，合成完整性校验各 6/6。Release 回放两端均通过。固定原表在执行前后均通过 DICT-01。
+
+原表 qvlf 有两项。临时词库提供“键墨”且编码留空，取键 qv、墨 lf 自动得到 qvlf。输入 q 后切换，当前组合保留旧首项，Esc 后重新输入四码可一次提交“键墨”，旧票据复用被拒绝。停用恢复原两项及顺序。此证据只覆盖引擎回放，不代表任意宿主实机通过。临时下载步骤已移除，未收录原表或缓存。
