@@ -37,7 +37,7 @@
 
 [PR #55](https://github.com/valuetodays/keyink/pull/55) 合并至 `8e4553a4f35624132e85080ab852e3695f43cadc`。PR CI #164 格式检查失败，修复后 [#165](https://github.com/valuetodays/keyink/actions/runs/52290091371) Windows 118/118、Ubuntu 108/108。[独立 Main CI #166](https://github.com/valuetodays/keyink/actions/runs/52290610096) Windows 118/118、Ubuntu 108/108。
 
-- 通过 prepare-trial.ps1 新建的试用目录包含 keyink-settings.exe。配置独立于词库、DLL 和试用目录。修改只影响之后创建的处理器，请完全退出并重开目标应用。没有热重载或图形设置页。
+- 通过 prepare-trial.ps1 新建的试用目录包含 keyink-settings.exe。配置独立于词库、DLL 和试用目录。修改只影响之后创建的处理器，请完全退出并重开目标应用。没有热重载。
 - 自动加载在后台一次性读取本机固定盘上的配置。读取失败或内容错误则整份回退到默认值，不改坏文件。显式绑定快照的 P03 诊断回放固定手动上屏、竖排，隔离用户偏好。
 - 点号规则只跟踪当前上下文中上一个透传的数字键，不回读文档，不能推断点击移位、粘贴或光标前的任意文字。选词数字不触发规则。标点切换只影响当前处理器；英文标点在空闲时透传，组合时随候选提交。
 - 语言开关控制同一进程内的记忆，DLL 卸载后清空。不同进程分别维护，即使属于同一软件。关闭时失焦后恢复中文。运行中切换语言和标点不会反写配置文件。
@@ -83,3 +83,19 @@ Schema 包含中文说明、枚举、页大小范围和默认值。运行时不�
 ### 回归范围
 
 双平台测试覆盖全字段迁移、示例与默认值一致、Schema 键名和默认值、混写与重复拒绝、跨进程导出再导入。Windows 合成快照保留旧版手动确认回放，另用新版执行竖排、非法页大小回退、等待选词等场景。VS Code 交互提示与实机输入另验。
+
+## P04.03B Windows 图形设置
+
+[PR #57](https://github.com/valuetodays/keyink/pull/57) 合并到 `23d53ae4cfe2b0ea0e87a165b89ec71206bea9fd`。[独立 Main CI #171](https://github.com/valuetodays/keyink/actions/runs/52293494444) Windows 120/120、Ubuntu 110/110。旧版迁移、点分键名和两种构建的配置回放通过。
+
+在 Windows x64 运行 `cargo run --locked -p keyink-preferences`，或双击新建试用目录下的 `keyink-preferences.exe`。无需管理员权限、词库或注册。左侧按输入、标点、快捷键、候选窗分类，右侧对应九项偏好。用方向键切换分类，Tab 移动焦点。
+
+- 切换分类保留编辑内容。恢复默认值作用于所有分类的草稿。取消、Esc 或关闭窗口放弃修改。
+- 保存后关闭，写入完整 v2 JSON。请重新启动目标应用。CLI 仍提供校验、导入、导出。
+- 文件损坏时拒绝编辑。先备份原件再修复。保存前重新读取并比较生效配置，发现变化时拒绝写入，请取消后重开。不检测纯排版变化，也不保证比较与替换之间的并发互斥。
+
+### 选型与验证
+
+使用系统标准控件、对话框单位与系统 DPI 感知，避免为九个选项引入常驻服务或额外 GUI 依赖。参见 [对话框模板](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-dlgtemplate) 和 [键盘消息处理](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-isdialogmessagew)。跨屏移动缩放与布局待实机验证。
+
+Windows CI 在 debug 和 release 创建隐藏窗口，使用临时目录。缺文件打开应显示默认、不写盘。逐页更改九项后保存并重新打开，逐项检查。恢复默认后取消应保持原值，再恢复并保存应得到默认值。外部修改与损坏文件均不得被覆盖。实机另验 100%/150% 缩放、焦点、Esc、保存后重启目标应用和实际输入。可移除独立窗口，保留原 CLI 和配置文件。
