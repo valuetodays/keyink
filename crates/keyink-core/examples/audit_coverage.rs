@@ -1,6 +1,8 @@
 //! Offline research tool for the pinned public Wubi86 and 8105 tables.
 #[path = "audit_coverage/phrases.rs"]
 mod phrases;
+#[path = "audit_coverage/ranking.rs"]
+mod ranking;
 
 use keyink_core::rime::parse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -233,6 +235,7 @@ fn main() -> Result<(), &'static str> {
         return Err("coverage or reverse index differs from baseline");
     }
     phrases::audit(&index, &rows)?;
+    ranking::audit(&rows)?;
     if let Some(path) = args.next() {
         let source = std::fs::read_to_string(path).map_err(|_| "comparison read")?;
         compare(&chars, &index, &rows, &source)?;
