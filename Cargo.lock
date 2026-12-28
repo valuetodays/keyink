@@ -96,6 +96,10 @@ name = "keyink-input-probe"
 version = "0.1.0-dev"
 
 [[package]]
+name = "keyink-tsf"
+version = "0.1.0-dev"
+
+[[package]]
 name = "keyink-tsf-probe"
 version = "0.1.0-dev"
 dependencies = [

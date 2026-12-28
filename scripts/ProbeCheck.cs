@@ -31,8 +31,7 @@ public static class ProbeCheck {
         return Slot<Count>(obj, 2)(obj);
     }
 
-    private static IntPtr Factory(GetClass get, Guid iid) {
-        Guid clsid = new Guid("a8c9f20e-680b-4ab8-8aa5-f8be0fa8d641");
+    private static IntPtr Factory(GetClass get, Guid iid, Guid clsid) {
         IntPtr output = Marshal.AllocHGlobal(IntPtr.Size);
         try {
             Marshal.WriteIntPtr(output, new IntPtr(1));
@@ -49,15 +48,15 @@ public static class ProbeCheck {
         }
     }
 
-    private static void Exercise(GetClass get, CanUnload unload) {
+    private static void Exercise(GetClass get, CanUnload unload, Guid clsid) {
         const int NoInterface = unchecked((int)0x80004002);
         Guid unknown = new Guid("00000000-0000-0000-C000-000000000046");
         Guid factoryId = new Guid("00000001-0000-0000-C000-000000000046");
         Guid unsupported = Guid.Empty;
-        Factory(get, unsupported);
+        Factory(get, unsupported, clsid);
         Check(unload() == 0, "failed lookup leaked");
 
-        IntPtr f = Factory(get, unknown);
+        IntPtr f = Factory(get, unknown, clsid);
         Check(unload() == 1, "factory must pin DLL");
         var query = Slot<Query>(f, 0);
         Check(query(f, ref factoryId, out IntPtr cf) == 0 && cf == f, "factory identity");
@@ -75,13 +74,13 @@ public static class ProbeCheck {
         Check(Release(b) == 0 && unload() == 1, "last object retained");
         Check(Release(a) == 0 && unload() == 0, "last object released");
 
-        f = Factory(get, factoryId);
+        f = Factory(get, factoryId, clsid);
         var serverLock = Slot<ServerLock>(f, 4);
         Check(serverLock(f, 1) == 0 && serverLock(f, 1) == 0, "nested locks");
         Check(Release(f) == 0 && unload() == 1, "lock outlives factory");
-        f = Factory(get, factoryId);
+        f = Factory(get, factoryId, clsid);
         Check(serverLock(f, 0) == 0 && Release(f) == 0 && unload() == 1, "one lock remains");
-        f = Factory(get, factoryId);
+        f = Factory(get, factoryId, clsid);
         Check(serverLock(f, 0) == 0 && unload() == 1, "factory still live");
         Check(serverLock(f, 0) == unchecked((int)0x8000FFFF), "lock underflow");
         Check(Release(f) == 0 && unload() == 0, "final unlock");
@@ -109,6 +108,7 @@ public static class ProbeCheck {
         public IntPtr Current;
         public uint Owner;
         public int Count;
+        public bool FailOnce;
         public int Advise(uint client, IntPtr sink, int foreground) {
             if (client != 42 || sink == IntPtr.Zero || foreground != 1 || Current != IntPtr.Zero) {
                 return unchecked((int)0x80070057);
@@ -123,13 +123,20 @@ public static class ProbeCheck {
             if (client != Owner || Current == IntPtr.Zero) {
                 return unchecked((int)0x80040200);
             }
+            if (FailOnce) {
+                FailOnce = false;
+                return unchecked((int)0x80004005);
+            }
             Marshal.Release(Current);
             Current = IntPtr.Zero;
             return 0;
         }
     }
 
-    private static void ExerciseProcessor(GetClass get, CanUnload unload) {
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int KeyCall(IntPtr self, IntPtr context, UIntPtr key, IntPtr flags, out int eaten);
+
+    private static void ExerciseProcessor(GetClass get, CanUnload unload, Guid clsid) {
         Guid factoryId = new Guid("00000001-0000-0000-C000-000000000046");
         Guid tip = new Guid("AA80E7F7-2021-11D2-93E0-0060B067B86E");
         Guid unknown = new Guid("00000000-0000-0000-C000-000000000046");
@@ -137,7 +144,7 @@ public static class ProbeCheck {
         IntPtr manager = Marshal.GetIUnknownForObject(test);
         const uint client = 42;
         try {
-            IntPtr f = Factory(get, factoryId);
+            IntPtr f = Factory(get, factoryId, clsid);
             Check(Slot<Create>(f, 3)(f, IntPtr.Zero, ref tip, out IntPtr obj) == 0, "create processor");
             Check(Release(f) == 0, "drop processor factory");
             var qi = Slot<Query>(obj, 0);
@@ -153,6 +160,18 @@ public static class ProbeCheck {
             Check(stop(obj) == 1 && test.Current == IntPtr.Zero, "failed advise rollback");
             int activation = start(obj, manager, client);
             Check(activation == 0 && unload() == 1, $"activate: 0x{activation:X8}");
+            if (clsid == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520")) {
+                Check(Slot<Query>(test.Current, 0)(test.Current, ref unknown, out IntPtr owner) == 0
+                    && owner == obj, "sink identity");
+                Release(owner);
+                for (int slot = 4; slot <= 7; ++slot) {
+                    var key = Slot<KeyCall>(test.Current, slot);
+                    Check(key(test.Current, IntPtr.Zero, (UIntPtr)65, IntPtr.Zero, out int eaten) == 0
+                        && eaten == 0, "unknown context consumed");
+                }
+                test.FailOnce = true;
+                Check(stop(obj) < 0 && test.Current != IntPtr.Zero && unload() == 1, "retain on failure");
+            }
             Check(start(obj, manager, client) == unchecked((int)0x8000FFFF), "double activate");
             Check(stop(obj) == 0 && stop(obj) == 1, "deactivate twice");
             Check(start(obj, manager, client) == 0 && stop(obj) == 0, "reactivate");
@@ -164,6 +183,10 @@ public static class ProbeCheck {
     }
 
     public static void Run(string path) {
+        Run(path, new Guid("a8c9f20e-680b-4ab8-8aa5-f8be0fa8d641"));
+    }
+
+    public static void Run(string path, Guid service) {
         IntPtr module = NativeLibrary.Load(path);
         try {
             var unload = Marshal.GetDelegateForFunctionPointer<CanUnload>(
@@ -188,8 +211,11 @@ public static class ProbeCheck {
             if (getClass(ref clsid, ref iid, IntPtr.Zero) != unchecked((int)0x80004003)) {
                 throw new InvalidOperationException("Expected E_POINTER");
             }
-            Exercise(getClass, unload);
-            ExerciseProcessor(getClass, unload);
+            if (service == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520")) {
+                Check(!NativeLibrary.TryGetExport(module, "KeyInkProbeSink", out _), "probe export");
+            }
+            Exercise(getClass, unload, service);
+            ExerciseProcessor(getClass, unload, service);
             if (unload() != 0) {
                 throw new InvalidOperationException("Request leaked a reference");
             }

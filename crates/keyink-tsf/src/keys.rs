@@ -1,0 +1,163 @@
+//! STA only. The owner is pinned by the advised sink until unsubscription.
+use super::*;
+use std::sync::atomic::{AtomicBool, AtomicPtr};
+
+pub(super) const SINK: Guid = Guid(0xaa80_e7f5, 0x2021, 0x11d2, TSF_SUFFIX);
+const MANAGER: Guid = Guid(0xaa80_e7f0, 0x2021, 0x11d2, TSF_SUFFIX);
+#[repr(C)]
+struct ManagerTable {
+    base: UnknownTable,
+    advise: unsafe extern "system" fn(This, u32, This, i32) -> i32,
+    unadvise: unsafe extern "system" fn(This, u32) -> i32,
+}
+
+type KeyFn = unsafe extern "system" fn(This, This, usize, isize, *mut i32) -> i32;
+
+#[repr(C)]
+pub(super) struct SinkTable {
+    base: UnknownTable,
+    focus: unsafe extern "system" fn(This, i32) -> i32,
+    test_down: KeyFn,
+    test_up: KeyFn,
+    down: KeyFn,
+    up: KeyFn,
+    preserved: unsafe extern "system" fn(This, This, *const Guid, *mut i32) -> i32,
+}
+
+pub(super) static TABLE: SinkTable = SinkTable {
+    base: UnknownTable {
+        query: sink_query,
+        add_ref: sink_add,
+        release: sink_release,
+    },
+    focus,
+    test_down: pass,
+    test_up: pass,
+    down: pass,
+    up: pass,
+    preserved,
+};
+
+// SAFETY: COM provides a live pointer to Object.sink, never the primary pointer.
+unsafe fn owner(sink: This) -> This {
+    unsafe { sink.byte_sub(std::mem::offset_of!(Object, sink)) }
+}
+
+unsafe extern "system" fn sink_query(sink: This, iid: *const Guid, out: Output) -> i32 {
+    unsafe { query(owner(sink), iid, out) }
+}
+
+unsafe extern "system" fn sink_add(sink: This) -> u32 {
+    unsafe { add_ref(owner(sink)) }
+}
+
+unsafe extern "system" fn sink_release(sink: This) -> u32 {
+    unsafe { release(owner(sink)) }
+}
+
+// Only read the foreign interface's vtable, never interpret it as a Rust Object.
+unsafe fn table<T>(interface: This) -> *const T {
+    unsafe { *interface.cast::<*const T>() }
+}
+
+struct Owned(This);
+
+impl Owned {
+    unsafe fn get(source: This, id: &Guid) -> Result<Self, i32> {
+        let mut result = ptr::null_mut();
+        let hr = unsafe { ((*table::<UnknownTable>(source)).query)(source, id, &mut result) };
+        if hr != S_OK || result.is_null() {
+            if hr == S_OK {
+                return Err(E_NOINTERFACE);
+            }
+            return Err(hr);
+        }
+        Ok(Self(result.cast()))
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        // SAFETY: each successful QueryInterface transfers one reference.
+        unsafe { ((*table::<UnknownTable>(self.0)).release)(self.0) };
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Keys {
+    manager: AtomicPtr<Object>,
+    focused: AtomicBool,
+    changing: AtomicBool,
+}
+
+// Called with the processor and manager borrowed for this STA invocation.
+// The manager holds the sink until Unadvise. No mutex spans foreign code.
+pub(super) unsafe fn start(this: This, thread: This, client: u32) -> i32 {
+    let obj = unsafe { &*this };
+    let keys = &obj.keys;
+    if obj.client.load(Ordering::Acquire) != 0 || keys.changing.swap(true, Ordering::AcqRel) {
+        return E_UNEXPECTED;
+    }
+    let result = match unsafe { Owned::get(thread, &MANAGER) } {
+        Err(hr) => hr,
+        Ok(manager) => {
+            let api = unsafe { &*table::<ManagerTable>(manager.0) };
+            let sink = unsafe { ptr::addr_of_mut!((*this).sink).cast() };
+            keys.focused.store(true, Ordering::Release);
+            let hr = unsafe { (api.advise)(manager.0, client, sink, 1) };
+            if hr == S_OK {
+                keys.manager.store(manager.0, Ordering::Release);
+                std::mem::forget(manager);
+                obj.client.store(client, Ordering::Release);
+            } else {
+                keys.focused.store(false, Ordering::Release);
+            }
+            hr
+        }
+    };
+    keys.changing.store(false, Ordering::Release);
+    result
+}
+
+pub(super) unsafe fn stop(this: This) -> i32 {
+    let obj = unsafe { &*this };
+    let keys = &obj.keys;
+    if keys.changing.swap(true, Ordering::AcqRel) {
+        return E_UNEXPECTED;
+    }
+    let manager = keys.manager.load(Ordering::Acquire);
+    let client = obj.client.load(Ordering::Acquire);
+    keys.focused.store(false, Ordering::Release);
+    let mut hr = S_FALSE;
+    if !manager.is_null() {
+        let api = unsafe { &*table::<ManagerTable>(manager) };
+        hr = unsafe { (api.unadvise)(manager, client) };
+        if hr == S_OK || hr == 0x8004_0200_u32 as i32 {
+            keys.manager.store(ptr::null_mut(), Ordering::Release);
+            obj.client.store(0, Ordering::Release);
+            drop(Owned(manager));
+        }
+    }
+    keys.changing.store(false, Ordering::Release);
+    hr
+}
+
+unsafe extern "system" fn focus(sink: This, foreground: i32) -> i32 {
+    let keys = unsafe { &(*owner(sink)).keys };
+    keys.focused.store(foreground != 0, Ordering::Release);
+    S_OK
+}
+
+// Until document access is verified, decline every event without reading it.
+// SAFETY: TSF supplies a writable BOOL for this invocation only.
+unsafe extern "system" fn pass(_: This, _: This, _: usize, _: isize, e: *mut i32) -> i32 {
+    if e.is_null() {
+        return E_POINTER;
+    }
+    unsafe { e.write(0) };
+    S_OK
+}
+
+unsafe extern "system" fn preserved(s: This, c: This, _: *const Guid, e: *mut i32) -> i32 {
+    unsafe { pass(s, c, 0, 0, e) }
+}
