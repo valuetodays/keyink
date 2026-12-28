@@ -20,6 +20,44 @@ try {
     }
     Add-Type -Path (Join-Path $PSScriptRoot 'ProbeCheck.cs')
     $id = [Guid]'3b9a748e-539a-48be-81aa-2d5ee707f520'
+    $prepare = Join-Path $PSScriptRoot 'prepare-trial.ps1'
+    $plain = Join-Path $dir 'base only'
+    $merged = Join-Path $dir 'with package'
+    $package = Join-Path $dir 'sample package'
+    [void][IO.Directory]::CreateDirectory($package)
+    $entries = Join-Path $package 'entries.tsv'
+    [IO.File]::WriteAllText($entries, "code`ttext`tweight`nqvlf`t键墨`t1")
+    $digest = (Get-FileHash -LiteralPath $entries).Hash.ToLowerInvariant()
+    $manifest = @"
+id='trial'
+version='1.0.0'
+format_version=1
+schema='wubi86'
+source='test'
+license='test'
+entries_sha256='$digest'
+"@
+    [IO.File]::WriteAllText((Join-Path $package 'manifest.toml'), $manifest)
+    & $prepare -Source $sourcePath -Destination $plain
+    & $prepare -Source $sourcePath -Destination $merged -Packages @($package)
+    if ((Test-Path -LiteralPath (Join-Path $plain 'keyink.snapshot')) -or
+        (Get-FileHash -LiteralPath (Join-Path $plain 'keyink-base.snapshot')).Hash -ne
+        (Get-FileHash -LiteralPath (Join-Path $merged 'keyink-base.snapshot')).Hash) {
+        throw 'Base isolation failed'
+    }
+    [ProbeCheck]::RunAutomatic((Join-Path $plain 'keyink_tsf.dll'), $id, '急转')
+    [ProbeCheck]::RunAutomatic((Join-Path $merged 'keyink_tsf.dll'), $id, '键墨')
+    $refused = $false
+    try {
+        & $prepare -Source $sourcePath -Destination $plain -Packages @($package)
+    } catch {
+        $refused = $_.Exception.Message -eq 'Select a new directory under an existing parent'
+    }
+    if (-not $refused) {
+        throw 'Existing trial directory must be protected'
+    }
+    [ProbeCheck]::RunAutomatic((Join-Path $plain 'keyink_tsf.dll'), $id, '急转')
+    Write-Host 'P03.07B base/extension/identical-base/no-overwrite/readback OK'
     foreach ($profile in 'debug', 'release') {
         $cargoProfile = $profile.Replace('debug','dev')
         cargo build --locked -p keyink-tsf --profile $cargoProfile --target-dir target
