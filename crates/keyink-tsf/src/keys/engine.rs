@@ -188,7 +188,11 @@ impl Engine {
             if test && vk == 0x1b {
                 return true;
             }
-            if !letter || self.held.len() >= 31 {
+            // At capacity leave all admitted words intact and pass excess input.
+            if letter && self.held.len() >= 31 {
+                return false;
+            }
+            if !letter {
                 self.reset();
                 return vk == 0x1b;
             }

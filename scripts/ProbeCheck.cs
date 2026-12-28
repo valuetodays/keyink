@@ -670,7 +670,19 @@ public static class ProbeCheck {
             ctx.CompleteWrite();
             ctx.Reject = false;
             Check(ctx.Writes == 10 && ctx.Written == ordered + "乙", "stop on refusal");
-            Console.WriteLine("P03.05C ordered burst/blur/recheck/refusal OK");
+            for (int index = 0; index < 32; index++) {
+                Press(65);
+                Press(50);
+            }
+            Check(test(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int full) == 0 && full == 0,
+                "full queue prediction");
+            Check(down(sink, ptr, (UIntPtr)65, IntPtr.Zero, out full) == 0 && full == 0,
+                "full queue pass-through");
+            ctx.CompleteWrite();
+            var longText = new System.Text.StringBuilder(80);
+            Check(ctx.Writes == 42 && GetWindowTextW(ctx.Window, longText, 80) == 48
+                && longText.ToString() == ordered + new string('乙', 33), "preserve admitted words");
+            Console.WriteLine("P03.05C ordered burst/blur/recheck/refusal/capacity OK");
             Console.WriteLine("P03.05B layout/retry/page/blur/reentry/hide OK");
             Console.WriteLine("P03.04B3 queue/refuse/focus/scope/context/drop/duplicate/new-key/number/readback OK");
             Console.WriteLine("P03.04B2c hidden Edit + native routing + reject/retry + sensitive revocation OK");
