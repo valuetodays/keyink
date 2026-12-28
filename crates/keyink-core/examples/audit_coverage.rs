@@ -87,9 +87,9 @@ impl<'a> Index<'a> {
 
     fn valid_stems(&self) -> bool {
         self.stems.iter().all(|(ch, prefix)| {
-            self.codes.get(ch).is_some_and(|codes| {
-                codes.iter().any(|c| c.len() >= 3 && c.starts_with(prefix))
-            })
+            self.codes
+                .get(ch)
+                .is_some_and(|codes| codes.iter().any(|c| c.len() >= 3 && c.starts_with(prefix)))
         })
     }
 
@@ -143,7 +143,10 @@ fn main() -> Result<(), &'static str> {
     let keys = "工了以在有地一上不是中国同民为这我的要和产发人经主";
     for (key, ch) in ('a'..='y').zip(keys.chars()) {
         let code = key.to_string();
-        ok &= index.codes.get(&ch).is_some_and(|v| v.contains(code.as_str()));
+        ok &= index
+            .codes
+            .get(&ch)
+            .is_some_and(|v| v.contains(code.as_str()));
         ok &= index.stems.iter().any(|&(c, s)| c == ch && s.len() == 2);
     }
     ok &= index.stems.len() == 25 && index.valid_stems();
