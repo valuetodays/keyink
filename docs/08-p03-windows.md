@@ -11,6 +11,7 @@
 | P03.05 | 组合与候选呈现 | 文档组合串、选词翻页、光标位置、多屏 DPI、焦点及无障碍 |
 | P03.06 | 注册恢复和宿主矩阵 | 独立标识、回滚、宿主重启、实机输入和清理 |
 | P03.07A | 外置快照 | 正式 DLL 自动发现、完整性检查、基础回退与按键透传 |
+| P03.07B | 本地试用目录 | 只读编译、可选扩展、拒绝覆盖、正式 DLL 回放 |
 
 ## P03.01–03 约定
 
@@ -205,3 +206,21 @@ scripts/test-probe.ps1 在临时目录使用 Debug 和 Release 原生 DLL，省�
 [CI #124](https://github.com/valuetodays/keyink/actions/runs/52264746683) Rust 测试通过，Windows 回放宿主局部变量重名导致 CS0136，重命名后重跑，并补充超限文件场景。
 
 [专项 CI #125](https://github.com/valuetodays/keyink/actions/runs/52264992740) 完整扩展快照自动上屏通过。[专项 CI #126](https://github.com/valuetodays/keyink/actions/runs/52265370929) 提交 fd08b8185971f56f6dbd345105079c3841502fde，Debug 和 Release 均跳过 KeyInkBindSnapshot，等待就绪后通过正式 DLL 按键入口输入 qvlf，扩展版得到键墨，截断或移除扩展快照后分别重建处理器，两次均得到急转。合成回放另测摘要损坏、缺失、重复编码及超限。沿用原手工绑定回归的 99,054 编码，六轮共 444 次提交读回一致。原表摘要不变，专项下载步骤已移除。测试宿主等待就绪，不代表用户首键零延迟。
+
+[PR #43](https://github.com/valuetodays/keyink/pull/43) 合并至 `b5498fe0654b12918615a37746b599e5d7bba140`。[Main CI #128](https://github.com/valuetodays/keyink/actions/runs/52265937587) Windows 98/98、Ubuntu 95/95，各合成 6/6，自动发现与回退通过。
+
+## P03.07B 本地试用目录
+
+从仓库根目录使用 PowerShell 7，要求 Windows x64、Rust MSVC 和已缓存的锁定依赖。原表由使用者按 [DICT](04-dict-research.md) 自行准备。工具不会联网取表或注册系统服务。仅用于本地测试，勿将原表或派生词库打进公开发行包。
+
+```powershell
+pwsh -NoProfile -File scripts/prepare-trial.ps1 -Source D:\dict\wubi86.dict.yaml -Destination D:\trial\v1
+```
+
+父目录需已存在且受信任，目标必须是本地固定盘上的新目录。构建后在同一父目录下使用随机暂存目录，快照读回、DLL 摘要核对通过后整体更名。默认只生成 keyink_tsf.dll 和 keyink-base.snapshot。需要扩展时可在 PowerShell 7 直接调用脚本，按优先级从高到低给出 [P02 源包目录](07-p02-dictionaries.md)。
+
+```powershell
+& ./scripts/prepare-trial.ps1 -Source D:\dict\wubi86.dict.yaml -Destination D:\trial\v2 -Packages @('D:\dict\tech','D:\dict\personal')
+```
+
+最多 32 个源包，额外生成 keyink.snapshot。管理端独立命令为 `keyink-pack SOURCE NEW_DIRECTORY [PACKAGE_DIRECTORY ...]`。仅接受固定 SHA-256 的原表，整批编译失败时退出非零，不修改原表和旧目录。CLI 只写快照，避免让运行中的 DLL 读取正在写入的目录。脚本不切换已注册的版本，异常断电可能留下暂存目录。首次加载异步完成，试用目录不等同于可安装版本。
