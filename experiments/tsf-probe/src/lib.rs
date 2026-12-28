@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 
 const S_OK: i32 = 0;
 const S_FALSE: i32 = 1;
+const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
 const E_POINTER: i32 = 0x8000_4003_u32 as i32;
 const E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
 const E_UNEXPECTED: i32 = 0x8000_ffff_u32 as i32;
@@ -23,6 +24,9 @@ const UNKNOWN: Guid = Guid(0, 0, 0, COM_SUFFIX);
 const FACTORY: Guid = Guid(1, 0, 0, COM_SUFFIX);
 const PROBE_SUFFIX: [u8; 8] = [0x8a, 0xa5, 0xf8, 0xbe, 0x0f, 0xa8, 0xd6, 0x41];
 const PROBE: Guid = Guid(0xa8c9_f20e, 0x680b, 0x4ab8, PROBE_SUFFIX);
+
+const TSF_SUFFIX: [u8; 8] = [0x93, 0xe0, 0, 0x60, 0xb0, 0x67, 0xb8, 0x6e];
+const PROCESSOR: Guid = Guid(0xaa80_e7f7, 0x2021, 0x11d2, TSF_SUFFIX);
 
 type Output = *mut *mut c_void;
 type This = *mut Object;
@@ -49,7 +53,18 @@ const BASE: UnknownTable = UnknownTable {
     add_ref,
     release,
 };
-static INSTANCE_TABLE: UnknownTable = BASE;
+#[repr(C)]
+struct ProcessorTable {
+    base: UnknownTable,
+    activate: unsafe extern "system" fn(This, *mut c_void, u32) -> i32,
+    deactivate: unsafe extern "system" fn(This) -> i32,
+}
+
+static INSTANCE_TABLE: ProcessorTable = ProcessorTable {
+    base: BASE,
+    activate,
+    deactivate,
+};
 static FACTORY_TABLE: FactoryTable = FactoryTable {
     base: BASE,
     create,
@@ -62,6 +77,7 @@ static FACTORY_TABLE: FactoryTable = FactoryTable {
 struct Object {
     table: *const UnknownTable,
     refs: AtomicU32,
+    client: AtomicU32,
 }
 
 #[derive(Default)]
@@ -96,13 +112,14 @@ fn allocate(table: *const UnknownTable) -> *mut c_void {
     let object = Box::new(Object {
         table,
         refs: AtomicU32::new(1),
+        client: AtomicU32::new(0),
     });
     state().objects += 1;
     Box::into_raw(object).cast()
 }
 
 // All vtable calls require the caller to own a live interface reference.
-// The static table and atomic count are the only fields used across threads.
+// The immutable table and atomic fields do not require a borrowed COM pointer.
 unsafe extern "system" fn query(this: This, iid: *const Guid, out: Output) -> i32 {
     // SAFETY: caller supplies COM parameters valid for this invocation.
     let iid = match unsafe { prepare(iid, out) } {
@@ -111,7 +128,8 @@ unsafe extern "system" fn query(this: This, iid: *const Guid, out: Output) -> i3
     };
     // SAFETY: the caller holds a live reference.
     let factory = ptr::eq(unsafe { (*this).table }, &FACTORY_TABLE.base);
-    if iid != UNKNOWN && !(factory && iid == FACTORY) {
+    let supported = if factory { FACTORY } else { PROCESSOR };
+    if iid != UNKNOWN && iid != supported {
         return E_NOINTERFACE;
     }
     // SAFETY: both interfaces share the same identity. Transfer one reference.
@@ -163,12 +181,39 @@ unsafe extern "system" fn create(
     if !outer.is_null() {
         return CLASS_E_NOAGGREGATION;
     }
-    if iid != UNKNOWN {
+    if iid != UNKNOWN && iid != PROCESSOR {
         return E_NOINTERFACE;
     }
     // SAFETY: prepare checked the caller's output slot.
-    unsafe { out.write(allocate(&INSTANCE_TABLE)) };
+    unsafe { out.write(allocate(ptr::addr_of!(INSTANCE_TABLE).cast())) };
     S_OK
+}
+
+// The apartment owner must call both methods on its TSF thread. We borrow
+// the manager only for this invocation and never retain or dereference it.
+unsafe extern "system" fn activate(this: This, manager: *mut c_void, client: u32) -> i32 {
+    if manager.is_null() {
+        return E_POINTER;
+    }
+    if client == 0 {
+        return E_INVALIDARG;
+    }
+    // SAFETY: caller owns a live processor reference for the call.
+    let slot = unsafe { &(*this).client };
+    match slot.compare_exchange(0, client, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => S_OK,
+        Err(_) => E_UNEXPECTED,
+    }
+}
+
+unsafe extern "system" fn deactivate(this: This) -> i32 {
+    // SAFETY: caller owns a live processor reference for the call.
+    let slot = unsafe { &(*this).client };
+    if slot.swap(0, Ordering::AcqRel) == 0 {
+        S_FALSE
+    } else {
+        S_OK
+    }
 }
 
 extern "system" fn lock(_this: This, acquire: i32) -> i32 {

@@ -12,7 +12,7 @@ try {
     Add-Type -Path (Join-Path $PSScriptRoot 'ProbeCheck.cs')
     foreach ($cycle in 1..3) {
         [ProbeCheck]::Run($dll)
-        Write-Output "probe-cycle=$cycle exports/factory/identity/create/refcount/locks/errors/free OK"
+        Write-Output "probe-cycle=$cycle exports/factory/identity/create/refcount/locks/errors/tsf-activation/free OK"
     }
     $exitCode = 0
 }

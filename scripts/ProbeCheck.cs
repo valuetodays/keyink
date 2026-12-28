@@ -87,6 +87,45 @@ public static class ProbeCheck {
         Check(Release(f) == 0 && unload() == 0, "final unlock");
     }
 
+    [DllImport("ole32.dll")]
+    private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context,
+        ref Guid iid, out IntPtr result);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int Activate(IntPtr self, IntPtr manager, uint client);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int Deactivate(IntPtr self);
+
+    private static void ExerciseProcessor(GetClass get, CanUnload unload) {
+        Guid factoryId = new Guid("00000001-0000-0000-C000-000000000046");
+        Guid tip = new Guid("AA80E7F7-2021-11D2-93E0-0060B067B86E");
+        Guid managerClass = new Guid("529A9E6B-6587-4F23-AB9E-9C7D683E3C50");
+        Guid managerId = new Guid("AA80E801-2021-11D2-93E0-0060B067B86E");
+        Guid unknown = new Guid("00000000-0000-0000-C000-000000000046");
+        int hr = CoCreateInstance(ref managerClass, IntPtr.Zero, 1, ref managerId, out IntPtr manager);
+        Check(hr == 0 && manager != IntPtr.Zero, $"ITfThreadMgr creation: 0x{hr:X8}");
+        try {
+            IntPtr f = Factory(get, factoryId);
+            Check(Slot<Create>(f, 3)(f, IntPtr.Zero, ref tip, out IntPtr obj) == 0, "create processor");
+            Check(Release(f) == 0, "drop processor factory");
+            var qi = Slot<Query>(obj, 0);
+            Check(qi(obj, ref unknown, out IntPtr identity) == 0 && identity == obj, "processor identity");
+            Check(qi(identity, ref tip, out IntPtr same) == 0 && same == obj, "processor roundtrip");
+            Check(Release(identity) == 2 && Release(same) == 1, "processor QI balance");
+            var start = Slot<Activate>(obj, 3);
+            var stop = Slot<Deactivate>(obj, 4);
+            Check(start(obj, IntPtr.Zero, 1) == unchecked((int)0x80004003), "missing manager");
+            Check(start(obj, manager, 0) == unchecked((int)0x80070057), "null client");
+            Check(stop(obj) == 1, "idle stop");
+            Check(start(obj, manager, 1) == 0 && unload() == 1, "activate");
+            Check(start(obj, manager, 2) == unchecked((int)0x8000FFFF), "double activate");
+            Check(stop(obj) == 0 && stop(obj) == 1, "deactivate twice");
+            Check(start(obj, manager, 2) == 0 && stop(obj) == 0, "reactivate");
+            Check(Release(obj) == 0 && unload() == 0, "processor cleanup");
+        } finally {
+            Marshal.Release(manager);
+        }
+    }
+
     public static void Run(string path) {
         IntPtr module = NativeLibrary.Load(path);
         try {
@@ -113,6 +152,7 @@ public static class ProbeCheck {
                 throw new InvalidOperationException("Expected E_POINTER");
             }
             Exercise(getClass, unload);
+            ExerciseProcessor(getClass, unload);
             if (unload() != 0) {
                 throw new InvalidOperationException("Request leaked a reference");
             }

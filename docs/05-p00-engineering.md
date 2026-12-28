@@ -46,7 +46,7 @@ Ubuntu 继续 fmt 全仓，Clippy、构建、测试将 --workspace 替换为 --p
 
 实验 CLSID 为 `{A8C9F20E-680B-4AB8-8AA5-F8BE0FA8D641}`，尚未注册。仅在独立测试进程直接调用 DLL。参考 [CreateInstance](https://learn.microsoft.com/en-us/windows/win32/api/unknwn/nf-unknwn-iclassfactory-createinstance)、[LockServer](https://learn.microsoft.com/en-us/windows/win32/api/unknwn/nf-unknwn-iclassfactory-lockserver) 和 [QueryInterface](https://learn.microsoft.com/en-us/windows/win32/api/unknwn/nf-unknwn-iunknown-queryinterface%28refiid_void%29)。
 
-工厂提供 IClassFactory 与 IUnknown，实例仅提供 IUnknown。使用 C 布局、system 调用约定、静态虚表。每次成功创建或查询授予一个引用，调用者配对 Release。调用期间必须持有有效引用。每个对象独立原子计数，归零释放一次，溢出时永久保留以避免回绕。全局互斥量同步活动对象和服务器锁，只有两者均为零才返回 S_OK。持锁区无外部调用。未验证并发压力、跨 apartment 封送或系统宿主。
+工厂提供 IClassFactory 与 IUnknown，该阶段实例仅提供 IUnknown。使用 C 布局、system 调用约定、静态虚表。每次成功创建或查询授予一个引用，调用者配对 Release。调用期间必须持有有效引用。每个对象独立原子计数，归零释放一次，溢出时永久保留以避免回绕。全局互斥量同步活动对象和服务器锁，只有两者均为零才返回 S_OK。持锁区无外部调用。未验证并发压力、跨 apartment 封送或系统宿主。
 
 执行同一验证脚本，Windows 通过 scripts/ProbeCheck.cs 从真实 DLL 虚表调用接口。每轮覆盖：
 
@@ -55,3 +55,20 @@ Ubuntu 继续 fmt 全仓，Clippy、构建、测试将 --workspace 替换为 --p
 - 两次加锁、跨工厂释放、最后一个锁与最后一个工厂分别阻止卸载。多余解锁返回 E_UNEXPECTED 且不改变状态。
 
 通过条件为三个循环全部成功，退出码 0 且核心回归通过。PR 与 main 分别验收。撤销本 PR 可退回 P00.02A。P00.02C 才实现文本服务激活与停用，注册、桌面输入和实机均未验收。
+
+2026-12-28 · [PR #4](https://github.com/valuetodays/keyink/pull/4) head 195b8cf328218f41e0babd7b8574c68ab199b3a4。已核查两端 job 日志，每端各 2/2 核心测试，零失败、忽略及过滤。Windows 另运行三轮 DLL 检查。
+
+| 运行 | 受测 SHA | Windows 脚本 | Ubuntu 脚本 | DLL |
+| --- | --- | ---: | ---: | --- |
+| [PR CI #5](https://github.com/valuetodays/keyink/actions/runs/52212895890) | bf9984aa8d68729a8025c35f20c15c9377d824f5 | 18 秒 | 9 秒 | 3/3 |
+| [Main CI #6](https://github.com/valuetodays/keyink/actions/runs/52212993963) | 7efeb42cb07806607c6281a8b23a9c18a8d85bd5 | 21 秒 | 8 秒 | 3/3 |
+
+## P00.02C · 无注册的文本服务生命周期
+
+[Activate](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itftextinputprocessor-activate) 与 [Deactivate](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itftextinputprocessor-deactivate) 的接口标识和虚表顺序参照 [Windows SDK msctf.h](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/msctf.h)。
+
+运行 bash scripts/verify.sh。Windows x64 使用 PowerShell 7 STA 宿主，通过 CoCreateInstance 获取系统 ITfThreadMgr，最终由测试宿主 Release。直接调用探针工厂创建 ITfTextInputProcessor，确认 IUnknown 身份一致。测试使用合成客户端 ID 1、2，未向系统申请实际文本服务 ID。探针只检查管理器是否为空，不保存其指针，也不订阅事件，状态只记录非零客户端 ID。调用方负责遵守所属线程约束。
+
+预期空管理器返回 E_POINTER、零 ID 返回 E_INVALIDARG，失败后仍为空闲。首次激活成功，重复激活返回 E_UNEXPECTED，停用后重复停用返回 S_FALSE，允许重新激活。引用归零后恢复可卸载。上述重复调用策略为探针约定。沿用三轮检查和 B 阶段回归，失败不得跳过。回退可撤销本次提交。
+
+本项仅核验接口和状态切换。系统自动激活、注册、语言配置切换、真实按键、编辑会话和桌面验收均未覆盖。

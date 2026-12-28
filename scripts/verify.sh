@@ -30,5 +30,5 @@ cargo clippy "${scope[@]}" --all-targets --locked -- -D warnings
 cargo build "${scope[@]}" --locked
 cargo test "${scope[@]}" --locked
 if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
-    pwsh -NoProfile -NonInteractive -File scripts/test-probe.ps1
+    pwsh -STA -NoProfile -NonInteractive -File scripts/test-probe.ps1
 fi
