@@ -421,6 +421,55 @@ void exercise_keys() {
     down(a, VK_SPACE, TRUE);
     require(a.writes == 2 && a.requests == 6 && b.writes == 0, "duplicate or missing edit");
     std::puts("edits normal/deny/refuse/focus/late/duplicate OK");
+    // Host-style dispatch: TestKeyDown(false) means no subsequent KeyDown.
+    auto send = [&](ITfContext* context, WPARAM key, LPARAM flags = 0) {
+        BOOL accepted = FALSE;
+        check(sink->OnTestKeyDown(context, key, flags, &accepted), "dispatch probe");
+        if (accepted) {
+            check(sink->OnKeyDown(context, key, flags, &accepted), "dispatch delivery");
+        }
+        return accepted != FALSE;
+    };
+    a.mode = Document::Mode::Normal;
+    prefix();
+    require(!send(&a, 'X') && !send(&a, VK_SPACE), "pass-through joined prefixes");
+    prefix();
+    require(!send(&a, 'A', 1L << 29) && !send(&a, VK_SPACE), "shortcut kept prefix");
+    prefix();
+    require(!send(&b, VK_SPACE) && !send(&a, VK_SPACE), "other document kept prefix");
+    prefix();
+    require(!send(nullptr, 'A') && !send(&a, VK_SPACE), "null document kept prefix");
+    prefix();
+    check(sink->OnPreservedKey(&a, GUID_NULL, &eaten), "preserved during composition");
+    require(!eaten && !send(&a, VK_SPACE), "preserved key kept prefix");
+
+    // Exercise Windows dispatch with a real, unmarked TSF document.
+    ComPtr<ITfDocumentMgr> document;
+    ComPtr<ITfContext> context;
+    TfEditCookie cookie = 0;
+    check(manager->CreateDocumentMgr(&document), "create document manager");
+    check(document->CreateContext(client, 0, nullptr, &context, &cookie), "create TSF context");
+    check(document->Push(context.Get()), "push TSF context");
+    check(manager->SetFocus(document.Get()), "focus TSF document");
+    require(!send(context.Get(), 'A'), "unmarked context must pass");
+    check(keyboard->TestKeyDown('A', 1, &eaten), "system dispatch");
+    require(!eaten, "unexpected system interception");
+    check(manager->SetFocus(nullptr), "release document focus");
+    check(document->Pop(TF_POPF_ALL), "pop TSF context");
+    check(sink->OnSetFocus(TRUE), "resume synthetic host");
+
+    for (unsigned sequence = 0; sequence < 32; ++sequence) {
+        Document& target = sequence % 2 == 0 ? a : b;
+        for (int key = 0; key < 4; ++key) {
+            require(send(&target, 'A'), "prefix not consumed");
+        }
+        require(send(&target, VK_SPACE), "missing edit");
+        require(!send(&target, VK_SPACE), "second space eaten");
+        require(target.value == 0x5de5, "wrong committed value");
+    }
+    require(a.writes == 18 && b.writes == 16, "edit count or routing mismatch");
+    require(a.requests == 22 && b.requests == 16, "unexpected request");
+    std::puts("dispatch unmarked=pass cancellation=5 alternating=32/32 OK");
     prefix();
     activation.stop();
     down(a, 'A', FALSE);
