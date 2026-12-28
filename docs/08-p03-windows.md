@@ -36,3 +36,11 @@ cargo run --locked --release -p keyink-windows --example bridge_replay -- "/path
 真正进入原上下文的合法编辑会话后重新判定权限，由 run 准备 [InsertTextAtSelection](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinsertatselection-inserttextatselection) 所需 UTF-16 及 LONG 长度。计数单位为 UTF-16 码元，不附加终止符。输入仅在调用期间有效。不得持有 Bridge 借用跨越宿主调用。写入前消费回调，返回后再核对焦点与票据。宿主重入导致焦点变化但已成功插入时返回 WrittenAfterReset，不重发，不清空新组合。写入闭包 panic 时状态不确定，撤销仍匹配的旧上下文并返回 WriterFault。该保护不代替未来每个 FFI 边界的异常隔离。
 
 验收使用模拟回调，覆盖排队、同步早到、拒绝、第五键、代理对、重入、权限变化、释放和异常。仍需 P03.04B 接入真实 COM 类工厂与 TSF 生命周期。
+
+[PR #28](https://github.com/valuetodays/keyink/pull/28) [PR CI #77](https://github.com/valuetodays/keyink/actions/runs/52235640772) 与 [Main CI #78](https://github.com/valuetodays/keyink/actions/runs/52235809404) 两端各 92/92，合成校验 6/6。main fb16f72258b0357600b8f40796427b7878765a22。
+
+## P03.04B1 独立 DLL 与订阅生命周期
+
+crates/keyink-tsf 生成 keyink_tsf.dll，CLSID 为 `3b9a748e-539a-48be-81aa-2d5ee707f520`。沿用 P00 已验证的 COM ABI，独立编译，不链接探针，不导出探针入口。尚无注册入口或安装脚本。宿主在所属 STA 调用，IUnknown 统一标识。对象及服务器锁共同阻止卸载。Activate 查询按键管理器并订阅，失败释放临时引用。Deactivate 退订失败时保留管理器和对象供重试，成功后释放。不持有模块锁调用外部接口。
+
+Windows x64 运行 bash scripts/verify.sh，原探针测试后分别加载 Debug 和 Release 各三次，检查工厂、接口标识、锁、激活失败、重复激活、四种按键透传、退订失败及重试、重新激活和卸载。使用真实 DLL 与合成管理器，未注册正式组件。现阶段所有按键透传，不读文档。后续 B2 验证真实上下文、焦点和访问权限，再接入 Driver 与原生编辑会话。
