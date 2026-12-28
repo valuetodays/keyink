@@ -66,8 +66,8 @@ KeyInk 自有代码沿用 Apache-2.0。第三方文件独立管理。发布原�
 | DICT-00 | 来源、许可初查和候选决策留档 | 初查完成 |
 | DICT-01 | 来源清单固定提交、blob、字节数与 SHA-256，篡改、缺失检测通过 | 校验工具已实现，验收记录见下文 |
 | DICT-02 | Rust 只读解析器，覆盖 BOM、注释、可选列、溢出、坏行号和无损读取 | 见第 7 节 |
-| DICT-03 | 固定 Unicode 版本，自动复算三级覆盖及缺字表，对比本文基线 | 手工复算，待工程化 |
-| DICT-04 | 分类全码、简码、取码与多码字，验证一级简码及反向索引 | 待实施 |
+| DICT-03 | 固定 Unicode 版本，自动复算三级覆盖及缺字表，对比本文基线 | 见第 8 节 |
+| DICT-04 | 分类全码、简码、取码与多码字，验证一级简码及反向索引 | 见第 8 节 |
 | DICT-05 | 13 字逐项记录证据、兼容别名与首选回归 | 待实施 |
 | DICT-06 | 对 61,194 词按长度及 stem 复算，列出多解、例外、不可推导项 | 待实施 |
 | DICT-07 | 统计重码分布和候选顺序，验证同权稳定、覆盖可撤销 | 待实施 |
@@ -108,3 +108,30 @@ cargo run --locked -p keyink-core --example audit_wubi -- "/path/to/wubi86.dict.
 完整行数包含特殊符号、词组及多码记录，不能用作去重单字数。后续 DICT-03 按第 2 节另算覆盖。
 
 2026-12-28 · [CI #40](https://github.com/valuetodays/keyink/actions/runs/52227391783) 因测试数组格式未通过，修正后 [PR CI #41](https://github.com/valuetodays/keyink/actions/runs/52227466754) head 444399e7693bd7944e9c4956e8dac1194c246203 实测 Windows 和 Ubuntu 各 53/53，合成校验各 6/6。两端均通过 DICT-01 固定版本校验，Rust 均读出 136,916 行，其中缺权重 163、含 stem 25、小数权重 1，符合独立统计。专项结束恢复常规离线工作流，未收录原表。
+
+[PR #18](https://github.com/valuetodays/keyink/pull/18) 还原离线工作流后 [CI #42](https://github.com/valuetodays/keyink/actions/runs/52227600484) 与 [Main CI #43](https://github.com/valuetodays/keyink/actions/runs/52227720694) 各端 53/53，合成校验 6/6。main 956317d7ccc6a243333dbcb3ff68f683ec197ce9。
+
+## 8. DICT-03、04 覆盖与反查审计
+
+只读研究工具使用第 2 节口径。固定 [Unicode 16.0.0 PropList](https://github.com/unicode-org/unicodetools/blob/main/unicodetools/data/ucd/16.0.0/PropList.txt) 的 Unified_Ideograph 范围，文件 blob fae2831e7a5f1af4e72880f54f9f857a505cebd3。取 [8105 无字频表](https://github.com/iDvel/The-Table-of-General-Standard-Chinese-Characters/blob/76c8512624d566ce0c6180948c9a02a4d9b1e0cf/8105无字频.dict.yaml) 首列，按首次出现去重，依次取 3500、3000、1605 字。不把多音字重复计入，不把词组和 z 特殊码算作单字覆盖。
+
+在仓库根目录用 Git Bash 或 Bash 校验第 6 节原表和第 2 节字表 blob 后运行，仅限固定公开基线。缺字按级输出 Unicode 码点。任一规范字没有三或四位编码，或汇总偏离固定基线，进程失败。
+
+```bash
+cargo run --locked -p keyink-core --example audit_coverage -- "/path/to/wubi86.dict.yaml" "/path/to/8105无字频.dict.yaml"
+```
+
+按字建立有序去重编码集合。一码、二码为简码，四码为四位全码，三码单列，不能仅凭长度判定是简码还是完整拆分。验证 25 个一级简码与键位的对应，逐字验证两位 stem 是至少一个三或四位编码的前缀。研究索引不规定候选排序。常规 verify.sh 仅运行合成回放。
+
+2026-12-28 · [CI #44](https://github.com/valuetodays/keyink/actions/runs/52228929511) 修正 rustfmt。[CI #45](https://github.com/valuetodays/keyink/actions/runs/52229016316) 的合成正例误含 z，保留 xyz 作反例，新增 xya 验证有效前缀。[专项 CI #46](https://github.com/valuetodays/keyink/actions/runs/52229112452) head d805756e8fec4d24ebc609cd7c225a54a0af975e，两端均通过 57/57 与合成校验 6/6。完整原表通过 DICT-01，参照表通过 blob 核验。Windows 和 Ubuntu 独立复算一致。
+
+| 指标 | 结果 |
+| --- | --- |
+| 一级 / 二级 / 三级 | 3500/3500、3000/3000、1605/1605，缺字集合为空 |
+| 规范字最长三码 | 869，均有三位编码 |
+| 单字 / 词组 | 70,377 / 61,194 |
+| 去重字码对，按一到四位 | 25、616、7,012、67,366，合计 75,019 |
+| 多码单字 / 无四码单字 | 4,346 / 3,424 |
+| 一级简码键位与 stem | 25/25 |
+
+第 3 节 13 字是两份码表的编码集合差异，全部可输入。未修改任何候选。专项后恢复原工作流。
