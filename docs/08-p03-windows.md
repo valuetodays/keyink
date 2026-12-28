@@ -253,3 +253,16 @@ pwsh -NoProfile -File scripts/check-trial.ps1 -Directory D:\trial\v1
 
 
 [PR CI #134](https://github.com/valuetodays/keyink/actions/runs/52269345826) 合成样本中，宿主自行调用处理器 Activate 返回 0x80070057。改为沿用注册回归的系统激活流程。
+
+### 完整基础快照实测
+
+[PR CI #135](https://github.com/valuetodays/keyink/actions/runs/52269768922) 提交 `ec4d1c1fb82b3260dcf55642e75cbbde8705daa4`，Windows Server 2022 x64，AMD EPYC 7763，4 逻辑处理器，16379 MiB RAM。固定 rime/rime-wubi 版本 `3c3ae84262477f41dadb20aff6bc2b39fa3b38de`，原表前后校验通过，生成 1,324,573 字节基础快照。Release 独立进程 20/20 轮通过，逐轮复查注销。专项脚本用时 3959 ms。
+
+| 指标 | P50 | P95 | P99（本次等于最大值） |
+| --- | ---: | ---: | ---: |
+| 配置激活返回（ms） | 0.937 | 1.189 | 1.239 |
+| 首次观察到自动加载成功（ms） | 76.707 | 103.636 | 105.074 |
+| 私有提交量增量（KiB） | 25580 | 25588 | 25588 |
+| 工作集增量（KiB） | 25000 | 25000 | 25008 |
+
+两个耗时共用起点，不能相加。配置已返回时词库可能仍在加载。后续应单独验证这段时间内的首键行为。20 轮不足以估计稳定的尾延迟。常规工作流已恢复合成样本，不下载或分发原表。
