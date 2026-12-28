@@ -127,6 +127,8 @@ pub(super) unsafe fn start(this: This, thread: This, client: u32) -> i32 {
                 keys.manager.store(manager.0, Ordering::Release);
                 std::mem::forget(manager);
                 obj.client.store(client, Ordering::Release);
+                #[cfg(debug_assertions)]
+                ACTIVE.with(|cell| cell.set(this));
             } else {
                 keys.focused.store(false, Ordering::Release);
             }
@@ -154,6 +156,8 @@ pub(super) unsafe fn stop(this: This) -> i32 {
         if hr == S_OK || hr == 0x8004_0200_u32 as i32 {
             keys.manager.store(ptr::null_mut(), Ordering::Release);
             obj.client.store(0, Ordering::Release);
+            #[cfg(debug_assertions)]
+            ACTIVE.with(|cell| cell.set(ptr::null_mut()));
             drop(Owned(manager));
         }
     }
@@ -256,4 +260,27 @@ unsafe extern "system" fn up(_: This, _: This, _: usize, _: isize, e: *mut i32) 
 
 unsafe extern "system" fn preserved(s: This, c: This, _: *const Guid, e: *mut i32) -> i32 {
     unsafe { up(s, c, 0, 0, e) }
+}
+
+// Debug harness only: resolve the sink TSF activated on this STA. The advised
+// manager owns the interface until unadvise. Never expose a cross-thread pointer.
+#[cfg(debug_assertions)]
+thread_local! {
+    static ACTIVE: std::cell::Cell<This> = const { std::cell::Cell::new(ptr::null_mut()) };
+}
+
+/// # Safety
+/// Caller provides a writable pointer slot on the activating STA.
+#[cfg(debug_assertions)]
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn KeyInkProbeSink(out: Output) -> i32 {
+    if out.is_null() {
+        return E_POINTER;
+    }
+    let this = ACTIVE.with(|cell| cell.get());
+    if this.is_null() {
+        unsafe { out.write(ptr::null_mut()) };
+        return E_UNEXPECTED;
+    }
+    unsafe { query(this, &SINK, out) }
 }

@@ -3,6 +3,7 @@
 #include <msctf.h>
 #include <wrl/client.h>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -207,6 +208,46 @@ public:
     HRESULT STDMETHODCALLTYPE CreateRangeBackup(TfEditCookie, ITfRange*, ITfRangeBackup**) override { return E_NOTIMPL; }
 };
 
+struct ActiveProfile {
+    ComPtr<ITfInputProcessorProfiles> profiles;
+    ComPtr<ITfInputProcessorProfileMgr> api;
+    LANGID lang = 0;
+    bool added = false;
+    bool active = false;
+    void start() {
+        check(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(&profiles)), "profile manager");
+        check(profiles.As(&api), "profile management");
+        check(profiles->GetCurrentLanguage(&lang), "current test language");
+        if (lang != language) {
+            check(profiles->AddLanguageProfile(service, lang, profile, label,
+                static_cast<ULONG>(wcslen(label)), nullptr, 0, 0), "temporary matching language");
+            added = true;
+        }
+        check(api->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, lang, service, profile,
+            nullptr, TF_IPPMF_ENABLEPROFILE), "activate thread profile");
+        active = true;
+    }
+    void stop() {
+        if (active) {
+            check(api->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, lang, service, profile,
+                nullptr, TF_IPPMF_DISABLEPROFILE), "deactivate thread profile");
+            active = false;
+        }
+        if (added) {
+            check(profiles->RemoveLanguageProfile(service, lang, profile), "remove temporary profile");
+            added = false;
+        }
+    }
+    ~ActiveProfile() {
+        try {
+            stop();
+        } catch (...) {
+            std::fputs("profile cleanup failed\n", stderr);
+        }
+    }
+};
+
 void exercise_keys() {
     Document a, b;
     ComPtr<ITfThreadMgr> manager;
@@ -214,14 +255,25 @@ void exercise_keys() {
         IID_PPV_ARGS(&manager)), "thread manager");
     TfClientId client = TF_CLIENTID_NULL;
     check(manager->Activate(&client), "thread activation");
-    ComPtr<ITfClientId> ids;
-    check(manager.As(&ids), "client ID interface");
-    check(ids->GetClientId(service, &client), "resolve service client");
-    ComPtr<ITfTextInputProcessor> processor;
-    check(CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER,
-        IID_PPV_ARGS(&processor)), "create processor");
+    ActiveProfile activation;
+    activation.start();
+    ComPtr<ITfKeystrokeMgr> keyboard;
+    check(manager.As(&keyboard), "keystroke manager");
+    CLSID foreground{};
+    check(keyboard->GetForeground(&foreground), "foreground");
+    require(foreground == service, "probe not foreground");
+    HMODULE module = GetModuleHandleW(L"keyink_tsf_probe.dll");
+    require(module != nullptr, "probe not loaded");
+    using Lookup = HRESULT (WINAPI*)(ITfKeyEventSink**);
+    auto address = GetProcAddress(module, "KeyInkProbeSink");
+    require(address != nullptr, "test sink access");
+    Lookup lookup = nullptr;
+    static_assert(sizeof(address) == sizeof(lookup));
+    std::memcpy(&lookup, &address, sizeof(lookup));
     ComPtr<ITfKeyEventSink> sink;
-    check(processor.As(&sink), "query key sink");
+    check(lookup(sink.GetAddressOf()), "lookup active sink");
+    ComPtr<ITfTextInputProcessor> processor;
+    check(sink.As(&processor), "query processor");
     ComPtr<IUnknown> first, second;
     check(processor.As(&first), "processor identity");
     check(sink.As(&second), "sink identity");
@@ -247,8 +299,7 @@ void exercise_keys() {
         check(sink->OnTestKeyDown(&a, VK_SPACE, 0, &eaten), "test space");
         require(eaten, "four keys ready");
     };
-    down(a, 'A', FALSE);
-    check(processor->Activate(manager.Get(), client), "advise sink");
+
     check(sink->OnSetFocus(TRUE), "focus");
     require(sink->OnKeyDown(&a, 'A', 0, nullptr) == E_POINTER, "null result");
     a.allowed = false;
@@ -273,7 +324,7 @@ void exercise_keys() {
     check(sink->OnPreservedKey(&a, GUID_NULL, &eaten), "preserved");
     require(!eaten, "preserved pass");
     prefix();
-    check(processor->Deactivate(), "unadvise sink");
+    activation.stop();
     down(a, 'A', FALSE);
     require(a.refs == 1 && b.refs == 1, "context reference leak");
     check(manager->Deactivate(), "thread deactivation");

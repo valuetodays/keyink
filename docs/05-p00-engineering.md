@@ -112,3 +112,5 @@ experiments/input-probe 仅处理合成键，隔离于正式核心和 TSF DLL。
 本阶段只允许 SDK 测试宿主显式标记的合成文档参与，普通桌面上下文透传。标记用于实验隔离，不是权限认证。用配置注册步骤中的两轮宿主测试调用 DLL 的实际虚表，核对重复探测不推进、失焦、取消、退格、切换文档、快捷键、保留键、抬键和引用归还。B 只检测提交意图，尚无文本写入。模拟调用不证明系统派发或桌面切换可用。回退可撤销本批改动，实机继续暂缓。
 
 [CI #15](https://github.com/valuetodays/keyink/actions/runs/52219712077) 未注册的宿主使用服务 ID 仍收到 E_INVALIDARG。将未注册阶段的生命周期和错误注入改由可控的按键管理器替身检查，真实系统订阅放到托管环境注册后的 SDK 测试单独验证，不将模拟结果计为系统成功。
+
+[CI #16](https://github.com/valuetodays/keyink/actions/runs/52219849730) 模拟订阅已通过，已注册探针直接调用 Activate 仍返回 E_INVALIDARG。改用 [ActivateProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofilemgr-activateprofile) 在线程范围请求系统激活。临时匹配 runner 当前语言，验证前台 CLSID，测试后停用并移除。仅调试构建提供当前 STA 上的测试入口。
