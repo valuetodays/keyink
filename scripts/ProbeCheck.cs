@@ -202,6 +202,7 @@ public static class ProbeCheck {
             handle = Window;
             return 0;
         }
+        public Action AfterInsert;
         public int Insert(uint cookie, uint flags, IntPtr text, int length, IntPtr range) {
             Writes++;
             if (cookie != 124 || flags != 1 || range != IntPtr.Zero || Reject) {
@@ -216,6 +217,7 @@ public static class ProbeCheck {
                 Marshal.FreeHGlobal(buffer);
             }
             Written += value;
+            AfterInsert?.Invoke();
             return 0;
         }
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -628,13 +630,59 @@ public static class ProbeCheck {
             Check(ctx.Retained != IntPtr.Zero && ctx.Writes == 3, "first pending");
             Press(65);
             ctx.CompleteWrite();
-            Check(ctx.Writes == 3, "superseded by new input");
+            Check(ctx.Writes == 4 && ctx.Written == "𡎚墨𡎚墨𡎚墨", "first selection preserved");
+            Panel(ctx, true);
             Press(50);
-            Check(ctx.Retained != IntPtr.Zero && ctx.Writes == 3, "second candidate queued");
+            Check(ctx.Retained != IntPtr.Zero && ctx.Writes == 4, "second candidate queued");
             ctx.CompleteWrite();
-            Check(ctx.Writes == 4 && GetWindowTextW(ctx.Window, contents, 16) == 7
-                && contents.ToString() == "𡎚墨𡎚墨乙", "new composition survived");
+            Check(ctx.Writes == 5 && GetWindowTextW(ctx.Window, contents, 16) == 10
+                && contents.ToString() == "𡎚墨𡎚墨𡎚墨乙", "new composition survived");
             Panel(ctx, false);
+            void Burst() {
+                Press(65);
+                Press(50);
+                IntPtr firstRequest = ctx.Retained;
+                Press(65);
+                Press(32);
+                Press(65);
+                Press(51);
+                Check(firstRequest != IntPtr.Zero && firstRequest == ctx.Retained, "single request");
+                Panel(ctx, false);
+            }
+            Burst();
+            Check(ctx.Writes == 5, "no premature write");
+            ctx.CompleteWrite();
+            string ordered = "𡎚墨𡎚墨𡎚墨乙乙𡎚墨丙";
+            Check(ctx.Writes == 8 && GetWindowTextW(ctx.Window, contents, 16) == 15
+                && contents.ToString() == ordered, "burst in order");
+            Burst();
+            Check(notify(sink, 0) == 0 && notify(sink, 1) == 0, "cancel burst");
+            ctx.CompleteWrite();
+            Check(ctx.Writes == 8 && ctx.Written == ordered, "stale burst");
+            Burst();
+            ctx.AfterInsert = () => { ctx.Types = new int[] { 31 }; };
+            ctx.CompleteWrite();
+            ctx.AfterInsert = null;
+            ctx.Types = new int[] { 57 };
+            Check(ctx.Writes == 9 && ctx.Written == ordered + "乙", "recheck each insertion");
+            Burst();
+            ctx.Reject = true;
+            ctx.CompleteWrite();
+            ctx.Reject = false;
+            Check(ctx.Writes == 10 && ctx.Written == ordered + "乙", "stop on refusal");
+            for (int index = 0; index < 32; index++) {
+                Press(65);
+                Press(50);
+            }
+            Check(test(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int full) == 0 && full == 0,
+                "full queue prediction");
+            Check(down(sink, ptr, (UIntPtr)65, IntPtr.Zero, out full) == 0 && full == 0,
+                "full queue pass-through");
+            ctx.CompleteWrite();
+            var longText = new System.Text.StringBuilder(80);
+            Check(ctx.Writes == 42 && GetWindowTextW(ctx.Window, longText, 80) == 48
+                && longText.ToString() == ordered + new string('乙', 33), "preserve admitted words");
+            Console.WriteLine("P03.05C ordered burst/blur/recheck/refusal/capacity OK");
             Console.WriteLine("P03.05B layout/retry/page/blur/reentry/hide OK");
             Console.WriteLine("P03.04B3 queue/refuse/focus/scope/context/drop/duplicate/new-key/number/readback OK");
             Console.WriteLine("P03.04B2c hidden Edit + native routing + reject/retry + sensitive revocation OK");

@@ -126,3 +126,13 @@ Windows 合成回放通过正式 DLL 按键入口输入 A，模拟缺布局后�
 [CI #101](https://github.com/valuetodays/keyink/actions/runs/52255288258) 双平台在 rustfmt 停止，按输出调整只读检查调用的换行，未计作回放通过。
 
 [CI #102](https://github.com/valuetodays/keyink/actions/runs/52255414273) 双平台通过，Windows 六轮联动回放通过。追加持续裁剪时重复送达松键只查询一次、恢复可见后直接 Esc 关闭的断言。
+
+[PR #36](https://github.com/valuetodays/keyink/pull/36) 合并至 `a2798522ff88460544ac2a6d5998cee635d29547`。[Main CI #104](https://github.com/valuetodays/keyink/actions/runs/52255886052) Windows 98/98、Ubuntu 95/95，各合成 6/6，六轮候选联动通过。
+
+## P03.05C 同一上下文连续选词
+
+[回归 CI #105](https://github.com/valuetodays/keyink/actions/runs/52257018982) 在旧实现运行新增用例。Windows 98 项通过后，A、空格、A、交付首次回调未保留首词。旧行为从预测新字母时撤销上一请求，改为实际输入首字母时切换组合，保留旧票据和驱动，共享不可变词库。覆盖 P03.04B3 的新字母取消策略。
+
+同一 STA 和编辑上下文只申请一次延迟写入。按序处理选词，每个票据用同一会话的 cookie 重新核验焦点、文档及权限。失败立即停止，已写入部分不回滚、不重试。模拟 A2、A 空格、A3 三项排队，逐项检查顺序、失焦、权限中途改变和明确拒绝。上限 32 项，满载时透传新增字母，已排队选词仍保留，透传字符可能先到达应用。上下文失效时撤销组合，未实现持久队列。单次第五码顶字继续同步。用户应用内调度、光标移动及性能暂未实测。
+
+[CI #106](https://github.com/valuetodays/keyink/actions/runs/52257233825) 六轮连续提交与异常回放通过。追加 32 笔选词后第 33 个起始字母预测及实际透传，检查已接纳的 32 笔均写入隐藏 Edit。

@@ -5,7 +5,10 @@ use keyink_windows::edits::{Driver, Reply, Step};
 use keyink_windows::{Access, Bridge, Focus, Key};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
+
+pub(super) type Batch = std::cell::Cell<Vec<keyink_windows::edits::Edit<Data>>>;
 
 pub(super) struct Data(BTreeMap<String, Vec<String>>);
 
@@ -19,7 +22,10 @@ pub(super) struct Engine {
     driver: Driver<Data>,
     popup: Option<crate::popup::Popup>,
     retry: Option<usize>,
-    pending: std::rc::Weak<()>,
+    data: Arc<Data>,
+    pending: Weak<Batch>,
+    held: Vec<Driver<Data>>,
+    selected: bool,
     document: Option<(Owned, Focus)>,
 }
 
@@ -56,24 +62,47 @@ impl Engine {
         if data.is_empty() {
             return None;
         }
+        let data = Arc::new(Data(data));
+        Some(Self {
+            driver: Self::driver(&data)?,
+            data,
+            popup: None,
+            retry: None,
+            document: None,
+            pending: Weak::new(),
+            held: Vec::new(),
+            selected: false,
+        })
+    }
+
+    fn driver(data: &Arc<Data>) -> Option<Driver<Data>> {
         let policy = Policy {
             unique: Unique::Manual,
             fifth: Fifth::Visible,
         };
-        let bridge = Bridge::new(Arc::new(Data(data)), NonZeroUsize::new(5)?, policy);
-        Some(Self {
-            driver: Driver::new(bridge),
-            popup: None,
-            retry: None,
-            document: None,
-            pending: std::rc::Weak::new(),
-        })
+        let bridge = Bridge::new(data.clone(), NonZeroUsize::new(5)?, policy);
+        Some(Driver::new(bridge))
+    }
+
+    fn advance(&mut self) -> bool {
+        let Some((_, focus)) = &mut self.document else {
+            return false;
+        };
+        let Some(next) = Self::driver(&self.data) else {
+            return false;
+        };
+        *focus = next.focus(Access::Editable);
+        self.held.push(std::mem::replace(&mut self.driver, next));
+        self.selected = false;
+        true
     }
 
     pub(super) fn reset(&mut self) {
         self.popup = None;
         self.retry = None;
-        self.pending = std::rc::Weak::new();
+        self.pending = Weak::new();
+        self.held.clear();
+        self.selected = false;
         self.driver.deactivate();
         self.document = None;
     }
@@ -134,10 +163,6 @@ impl Engine {
         test: bool,
     ) -> bool {
         let keys = unsafe { &(*processor).keys };
-        // Do not swallow a subsequent key while a delayed host still owns a ticket.
-        if self.pending.upgrade().is_some() {
-            self.reset();
-        }
         let epoch = keys.epoch.load(Ordering::Acquire);
         let Ok(identity) = (unsafe { Owned::get(ctx, &UNKNOWN) }) else {
             self.reset();
@@ -148,13 +173,40 @@ impl Engine {
             self.reset();
             self.document = Some((identity, self.driver.focus(Access::Editable)));
         }
-        let Some((_, focus)) = &self.document else {
-            return false;
-        };
         if keys.epoch.load(Ordering::Acquire) != epoch || modified() {
             self.reset();
             return false;
         }
+        let pending = self.pending.upgrade();
+        if pending.is_none() {
+            self.held.clear();
+            self.selected = false;
+        }
+        let letter = matches!(vk, 0x41..=0x59);
+        if self.selected {
+            // A prediction cannot discard or advance the previous ticket.
+            if test && vk == 0x1b {
+                return true;
+            }
+            // At capacity leave all admitted words intact and pass excess input.
+            if letter && self.held.len() >= 31 {
+                return false;
+            }
+            if !letter {
+                self.reset();
+                return vk == 0x1b;
+            }
+            if test {
+                return true;
+            }
+            if !self.advance() {
+                self.reset();
+                return false;
+            }
+        }
+        let Some((_, focus)) = &self.document else {
+            return false;
+        };
         let key = Key::Virtual(u16::try_from(vk).unwrap_or(0));
         if !self.driver.test(focus, key) {
             self.reset();
@@ -166,9 +218,25 @@ impl Engine {
         match self.driver.press(focus, key) {
             Step::Other(Outcome::Pass) => false,
             Step::Other(_) => true,
+            Step::Edit(edit) if pending.is_some() => {
+                if let Some(batch) = pending {
+                    let mut tail = batch.take();
+                    tail.push(edit);
+                    batch.set(tail);
+                    self.selected = true;
+                    // A fifth letter commits the old word and starts the next.
+                    if letter && self.held.len() < 31 && self.advance() {
+                        if let Some((_, next)) = &self.document {
+                            self.driver.press(next, key);
+                        }
+                    }
+                }
+                true
+            }
             Step::Edit(edit) if matches!(vk, 0x20 | 0x31..=0x39) => {
-                let marker = std::rc::Rc::new(());
-                self.pending = std::rc::Rc::downgrade(&marker);
+                let marker = Rc::new(Batch::default());
+                self.pending = Rc::downgrade(&marker);
+                self.selected = true;
                 let ok = unsafe { context::select(processor, ctx, client, edit, marker) };
                 if !ok {
                     self.reset();
