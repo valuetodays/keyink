@@ -156,7 +156,7 @@ public static class ProbeCheck {
     [ComVisible(true), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     public interface ViewApi {
         [PreserveSig] int V1();
-        [PreserveSig] int V2();
+        [PreserveSig] int Extent(uint cookie, IntPtr range, out Box rect, out int clipped);
         [PreserveSig] int V3();
         [PreserveSig] int WindowHandle(out IntPtr handle);
     }
@@ -184,7 +184,19 @@ public static class ProbeCheck {
         }
         public int Writes;
         public int V1() => -1;
-        public int V2() => -1;
+        public bool Missing, Clipped;
+        public int Offset, Extents;
+        public Action DuringExtent;
+        public int Extent(uint cookie, IntPtr range, out Box rect, out int clipped) {
+            Extents++;
+            rect = new Box { Left = 64 + Offset, Right = 64 + Offset, Top = 64, Bottom = 84 };
+            clipped = Clipped ? 1 : 0;
+            DuringExtent?.Invoke();
+            if (cookie != 123 || range == IntPtr.Zero || Missing) {
+                return unchecked((int)0x80040206);
+            }
+            return 0;
+        }
         public int V3() => -1;
         public int WindowHandle(out IntPtr handle) {
             handle = Window;
@@ -421,6 +433,32 @@ public static class ProbeCheck {
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetWindowTextW(IntPtr window, System.Text.StringBuilder output, int size);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Box { public int Left, Top, Right, Bottom; }
+    private delegate bool Visit(IntPtr window, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, Visit visit, IntPtr data);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Box box);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
+
+    private static Box Panel(Context ctx, bool visible) {
+        int count = 0;
+        Box bounds = default;
+        EnumThreadWindows(GetCurrentThreadId(), (window, _) => {
+            var name = new System.Text.StringBuilder(32);
+            if (IsWindowVisible(window) && GetClassName(window, name, 32) == 6
+                && name.ToString().Equals("Static", StringComparison.OrdinalIgnoreCase)
+                && GetWindowRect(window, out bounds)) {
+                count++;
+            }
+            return true;
+        }, IntPtr.Zero);
+        Check(count == (visible ? 1 : 0) && GetFocus() == ctx.Window, "candidate visibility and focus");
+        return bounds;
+    }
+
     private static void Replay(Manager manager, byte[] snapshot, bool extended) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
@@ -494,16 +532,51 @@ public static class ProbeCheck {
                 Console.WriteLine($"P03.04B2d keys={keys} items={items} commits={commits} pages=9 readback OK");
                 return;
             }
+            var notify = Slot<FocusCall>(sink, 3);
+            var up = Slot<KeyCall>(sink, 7);
+            Panel(ctx, false);
+            ctx.Missing = true;
             Press(65);
+            Panel(ctx, false);
+            int before = ctx.Extents;
+            ctx.Missing = false;
+            Check(up(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int released) == 0
+                && released == 0 && ctx.Extents == before + 1, "layout retry");
+            Box first = Panel(ctx, true);
+            ctx.Offset = 40;
+            Press(34);
+            Box last = Panel(ctx, true);
+            Check(last.Left == first.Left + 40 && last.Bottom - last.Top < first.Bottom - first.Top,
+                "page size and caret move");
+            ctx.Clipped = true;
+            Press(33);
+            Panel(ctx, false);
+            ctx.Clipped = false;
+            Press(27);
+            Panel(ctx, false);
+            Press(65);
+            Panel(ctx, true);
+            Check(notify(sink, 0) == 0, "blur");
+            Panel(ctx, false);
+            Check(notify(sink, 1) == 0, "focus");
+            ctx.DuringExtent = () => { notify(sink, 0); notify(sink, 1); };
+            Check(down(sink, ptr, (UIntPtr)65, IntPtr.Zero, out _) == 0, "reentrant extent");
+            ctx.DuringExtent = null;
+            Panel(ctx, false);
+            Press(65);
+            Panel(ctx, true);
             ctx.Reject = true;
             Press(32);
             Check(ctx.Written == "" && ctx.Writes == 1, "refusal");
+            Panel(ctx, true);
             ctx.Reject = false;
             Press(32);
             Check(ctx.Written == "𡎚墨" && ctx.Writes == 2, "utf16 retry");
+            Panel(ctx, false);
             Press(65);
             ctx.Restrict = true;
             Press(32);
+            Panel(ctx, false);
             Check(ctx.Writes == 2, "sensitive at write");
             ctx.Restrict = false;
             ctx.Types = new int[] { 57 };
@@ -515,6 +588,7 @@ public static class ProbeCheck {
             void Queue() {
                 Press(65);
                 Press(32);
+                Panel(ctx, false);
                 Check(ctx.Retained != IntPtr.Zero && ctx.Writes == 2, "queued only");
             }
             ctx.RefuseQueue = true;
@@ -522,7 +596,6 @@ public static class ProbeCheck {
             ctx.CheckLate();
             ctx.RefuseQueue = false;
             Queue();
-            var notify = Slot<FocusCall>(sink, 3);
             Check(notify(sink, 0) == 0 && notify(sink, 1) == 0, "refocus");
             ctx.CompleteWrite();
             Queue();
@@ -552,6 +625,8 @@ public static class ProbeCheck {
             ctx.CompleteWrite();
             Check(ctx.Writes == 4 && GetWindowTextW(ctx.Window, contents, 16) == 7
                 && contents.ToString() == "𡎚墨𡎚墨乙", "new composition survived");
+            Panel(ctx, false);
+            Console.WriteLine("P03.05B layout/retry/page/blur/reentry/hide OK");
             Console.WriteLine("P03.04B3 queue/refuse/focus/scope/context/drop/duplicate/new-key/number/readback OK");
             Console.WriteLine("P03.04B2c hidden Edit + native routing + reject/retry + sensitive revocation OK");
         } finally {
@@ -591,7 +666,7 @@ public static class ProbeCheck {
             Check(stop(obj) == 1 && test.Current == IntPtr.Zero, "failed advise rollback");
             if (clsid == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520")) {
                 var bind = Marshal.GetDelegateForFunctionPointer<Bind>(NativeLibrary.GetExport(module, "KeyInkBindSnapshot"));
-                var data = snapshot ?? System.Text.Encoding.UTF8.GetBytes("keyink-v1\na\t𡎚墨\t乙\n");
+                var data = snapshot ?? System.Text.Encoding.UTF8.GetBytes("keyink-v1\na\t𡎚墨\t乙\t丙\t丁\t戊\t己\n");
                 Check(bind(obj, data, (UIntPtr)data.Length) == 0, "snapshot");
                 Check(bind(obj, data, (UIntPtr)3) < 0, "bad snapshot");
             }

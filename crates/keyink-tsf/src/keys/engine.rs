@@ -17,6 +17,8 @@ impl Snapshot for Data {
 
 pub(super) struct Engine {
     driver: Driver<Data>,
+    popup: Option<crate::popup::Popup>,
+    retry: Option<usize>,
     pending: std::rc::Weak<()>,
     document: Option<(Owned, Focus)>,
 }
@@ -61,15 +63,63 @@ impl Engine {
         let bridge = Bridge::new(Arc::new(Data(data)), NonZeroUsize::new(5)?, policy);
         Some(Self {
             driver: Driver::new(bridge),
+            popup: None,
+            retry: None,
             document: None,
             pending: std::rc::Weak::new(),
         })
     }
 
     pub(super) fn reset(&mut self) {
+        self.popup = None;
+        self.retry = None;
         self.pending = std::rc::Weak::new();
         self.driver.deactivate();
         self.document = None;
+    }
+
+    // SAFETY: called only inside the guarded STA route. Recheck permissions
+    // and identity after dispatch. Never reuse a previous edit cookie or HWND.
+    pub(super) unsafe fn present(
+        &mut self,
+        keys: &Keys,
+        ctx: This,
+        client: u32,
+        vk: usize,
+        release: bool,
+    ) {
+        if release && self.retry != Some(vk) {
+            return;
+        }
+        let epoch = keys.epoch.load(Ordering::Acquire);
+        self.retry = None;
+        self.popup = None;
+        let Some((id, focus)) = &self.document else {
+            return;
+        };
+        let Some(panel) = self.driver.panel(focus) else {
+            return;
+        };
+        let Ok(identity) = (unsafe { Owned::get(ctx, &UNKNOWN) }) else {
+            self.reset();
+            return;
+        };
+        let manager = keys.manager.load(Ordering::Acquire);
+        if identity.0 != id.0 || manager.is_null() || keys.epoch.load(Ordering::Acquire) != epoch {
+            self.reset();
+            return;
+        }
+        let mut layout = None;
+        let access = unsafe { context::inspect(keys, manager, ctx, client, None, Some(&mut layout)) };
+        if access != Some(Access::Editable) || keys.epoch.load(Ordering::Acquire) != epoch {
+            self.reset();
+            return;
+        }
+        if let Some(pos) = layout {
+            self.popup = crate::popup::Popup::show(&panel, pos.rect, pos.dpi);
+        } else if !release {
+            self.retry = Some(vk);
+        }
     }
 
     // SAFETY: caller holds the processor and context on their STA. The
