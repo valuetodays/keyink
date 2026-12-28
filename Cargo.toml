@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/keyink-tsf", "crates/keyink-windows", "crates/keyink-dict", "crates/keyink-core", "experiments/input-probe", "experiments/tsf-probe"]
+members = ["crates/keyink-preferences", "crates/keyink-tsf", "crates/keyink-windows", "crates/keyink-dict", "crates/keyink-core", "experiments/input-probe", "experiments/tsf-probe"]
 
 [workspace.package]
 version = "0.1.0-dev"

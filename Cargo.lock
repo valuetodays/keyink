@@ -102,6 +102,13 @@ name = "keyink-input-probe"
 version = "0.1.0-dev"
 
 [[package]]
+name = "keyink-preferences"
+version = "0.1.0-dev"
+dependencies = [
+ "keyink-windows",
+]
+
+[[package]]
 name = "keyink-tsf"
 version = "0.1.0-dev"
 dependencies = [
