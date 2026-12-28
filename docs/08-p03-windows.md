@@ -224,3 +224,5 @@ pwsh -NoProfile -File scripts/prepare-trial.ps1 -Source D:\dict\wubi86.dict.yaml
 ```
 
 最多 32 个源包，额外生成 keyink.snapshot。管理端独立命令为 `keyink-pack SOURCE NEW_DIRECTORY [PACKAGE_DIRECTORY ...]`。仅接受固定 SHA-256 的原表，整批编译失败时退出非零，不修改原表和旧目录。CLI 只写快照，避免让运行中的 DLL 读取正在写入的目录。脚本不切换已注册的版本，异常断电可能留下暂存目录。首次加载异步完成，试用目录不等同于可安装版本。
+
+[专项 CI #129](https://github.com/valuetodays/keyink/actions/runs/52266655738) 提交 `156987ed116ba369d3d156f65eb991623b3e5fb5`，Windows 2022 x64 在含空格的独立目录生成两套 Release 文件。无包时 qvlf 读回急转，显式选择一个合成包后读回键墨。两份基础快照 SHA-256 相同，覆盖已有目录返回失败，原目录重新读回急转，原表摘要未变。脚本首次运行 11,326 ms，第二次 395 ms，包含不同的构建缓存状态，不作为词库编译或首键耗时比较。移除临时原表下载步骤。常规 CI 使用合成数据覆盖纯基础、优先级、重复包和原表摘要拒绝、写入及旧目录保护。
