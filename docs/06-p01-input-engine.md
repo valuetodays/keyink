@@ -114,3 +114,5 @@ DEC-09 按建议 D 实施，默认值可通过 Session::set_mark_policy 调整�
 - Wait 保留原事件及组合，等待显式选择。未支持的符号也返回 Unresolved，调用方不可盲目重放。
 
 拒绝写入时保留原页和快照，重试需重新请求。票据只能用一次。回放覆盖翻页、拒绝重试、忙碌、过期、无匹配、半角及显式等待。暂未接入桌面和持久设置。
+
+2026-12-28 · [PR #17](https://github.com/valuetodays/keyink/pull/17) head a4f6d92afac428c78b885d5d568460151152c3d9。[PR CI #38](https://github.com/valuetodays/keyink/actions/runs/52227057592) 受测 835115527d62ac7aeaa289c178444ec46b129fde，[Main CI #39](https://github.com/valuetodays/keyink/actions/runs/52227167206) 受测 ae837e832a6f0eeff5f9ceb58d0a902a2d915a55。两轮 Windows 和 Ubuntu 各 47/47，离线校验各 6/6，Windows 注册专项 11025、13424 ms。

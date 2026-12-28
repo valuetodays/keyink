@@ -65,7 +65,7 @@ KeyInk 自有代码沿用 Apache-2.0。第三方文件独立管理。发布原�
 | --- | --- | --- |
 | DICT-00 | 来源、许可初查和候选决策留档 | 初查完成 |
 | DICT-01 | 来源清单固定提交、blob、字节数与 SHA-256，篡改、缺失检测通过 | 校验工具已实现，验收记录见下文 |
-| DICT-02 | Rust 只读解析器，覆盖 BOM、注释、可选列、溢出、坏行号和无损读取 | 待实施 |
+| DICT-02 | Rust 只读解析器，覆盖 BOM、注释、可选列、溢出、坏行号和无损读取 | 见第 7 节 |
 | DICT-03 | 固定 Unicode 版本，自动复算三级覆盖及缺字表，对比本文基线 | 手工复算，待工程化 |
 | DICT-04 | 分类全码、简码、取码与多码字，验证一级简码及反向索引 | 待实施 |
 | DICT-05 | 13 字逐项记录证据、兼容别名与首选回归 | 待实施 |
@@ -94,3 +94,17 @@ bash scripts/verify-dictionary.sh "/path/to/wubi86.dict.yaml"
 [专项 PR CI #35](https://github.com/valuetodays/keyink/actions/runs/52224164974) head 9a8d4ef6f87997ba0eae6b6205e8587bdfa47043。2026-12-28 Windows x64 和 Ubuntu x64 均通过原文件核验，报告相同字节数、Git blob 和 SHA-256。两端分别向独立副本追加一个字节，均返回 3。另各通过 6/6 合成用例。测量后恢复原工作流，后续常规 CI 只验证离线合成数据。DICT-01 核验的是字节一致性。DICT-02 仍需独立实现字段解析。
 
 [PR #16](https://github.com/valuetodays/keyink/pull/16) 还原工作流后，[PR CI #36](https://github.com/valuetodays/keyink/actions/runs/52224297717) 和 [Main CI #37](https://github.com/valuetodays/keyink/actions/runs/52224414735) 均通过。main e3e9d3f264b640fe3c6e80d70943b5129c99eb1b，两端各 43/43，离线合成各 6/6。
+
+## 7. DICT-02 只读解析
+
+keyink_core::rime::parse 接收原始字节，返回按物理行排列的借用切片，保留重复、空缺、原始行（不含行尾）与权重拼写。仅识别本版本的文档边界与固定四列声明，其他头部元数据不执行。仅在管理端使用，禁止按键回调读盘。支持 UTF-8 可选 BOM、LF、CRLF、空行和整行注释。数据使用 Tab 分隔，text 和 code 必填，可省略 weight、stem。编码和取码为 1–4 位 ASCII 小写字母，保留 z 类特殊编码供后续分类。缺失权重与零分开。遇错整批失败，错误仅含从 1 开始的物理行号和类别。
+
+原表有一个小数权重 450.5。整数部分按 u64 检查溢出，可选小数部分要求至少一位十进制数字。保留十进制原文，不舍入、不参与排序。独立按原表有效行的 Tab 列数统计，二列 163、三列 136728、四列 25。以下命令在 DICT-01 校验同一未变更文件后执行，仅用于固定版本统计对照。
+
+```bash
+cargo run --locked -p keyink-core --example audit_wubi -- "/path/to/wubi86.dict.yaml"
+```
+
+完整行数包含特殊符号、词组及多码记录，不能用作去重单字数。后续 DICT-03 按第 2 节另算覆盖。
+
+2026-12-28 · [CI #40](https://github.com/valuetodays/keyink/actions/runs/52227391783) 因测试数组格式未通过，修正后 [PR CI #41](https://github.com/valuetodays/keyink/actions/runs/52227466754) head 444399e7693bd7944e9c4956e8dac1194c246203 实测 Windows 和 Ubuntu 各 53/53，合成校验各 6/6。两端均通过 DICT-01 固定版本校验，Rust 均读出 136,916 行，其中缺权重 163、含 stem 25、小数权重 1，符合独立统计。专项结束恢复常规离线工作流，未收录原表。
