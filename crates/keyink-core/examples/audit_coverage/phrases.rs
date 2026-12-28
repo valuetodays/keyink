@@ -49,7 +49,8 @@ fn derive(index: &Index<'_>, word: &str) -> Result<BTreeSet<String>, Reason> {
 pub(super) fn audit(index: &Index<'_>, rows: &[Row<'_>]) -> Result<(), &'static str> {
     let mut words = BTreeMap::new();
     for row in rows {
-        if index.phrases.contains(row.text) && row.code.bytes().all(|b| (b'a'..=b'y').contains(&b)) {
+        if index.phrases.contains(row.text) && row.code.bytes().all(|b| (b'a'..=b'y').contains(&b))
+        {
             words.entry(row.text).or_insert_with(Vec::new).push(row);
         }
     }
@@ -146,7 +147,10 @@ mod tests {
         let mut index = fixture();
         index.add("丁", "ab", None);
         assert_eq!(derive(&index, "甲"), Err(Reason::Length));
-        assert_eq!(derive(&index, "甲乙丙丙丙丙丙丙丙丙丙"), Err(Reason::Length));
+        assert_eq!(
+            derive(&index, "甲乙丙丙丙丙丙丙丙丙丙"),
+            Err(Reason::Length)
+        );
         assert_eq!(derive(&index, "甲戊"), Err(Reason::Missing));
         assert_eq!(derive(&index, "甲丁"), Err(Reason::Missing));
         assert!(!derive(&index, "甲乙").unwrap().contains("abde"));
