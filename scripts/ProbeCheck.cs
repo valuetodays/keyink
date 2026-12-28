@@ -584,6 +584,39 @@ public static class ProbeCheck {
             Check(ctx.Writes == 12 && ctx.Written == expected + "乙，！", "queued order");
             ctx.QueueWrite = false;
             Console.WriteLine("P03.08AB shift/chords/focus/eight-marks/page/no-match OK");
+            void TypeCode(string code) {
+                foreach (char letter in code) {
+                    press(letter);
+                }
+            }
+            string prefix = ctx.Written;
+            TypeCode("AAAA");
+            press(34);
+            press(67);
+            Check(ctx.Writes == 13 && ctx.Written == prefix + "庚", "visible-page fifth key");
+            Panel(ctx, true);
+            press(32);
+            Check(ctx.Writes == 14 && ctx.Written == prefix + "庚丙", "fifth key retained");
+            TypeCode("AAAA");
+            press(50);
+            TypeCode("BBBB");
+            Panel(ctx, true);
+            press(65);
+            press(32);
+            Check(ctx.Writes == 16 && ctx.Written == prefix + "庚丙乙𡎚墨", "empty restart");
+            TypeCode("BBBB");
+            press(8);
+            press(13);
+            TypeCode("AAAA");
+            press(27);
+            Pass(32, "space after cancellation");
+            Panel(ctx, false);
+            string complete = prefix + "庚丙乙𡎚墨bbb";
+            var combined = new System.Text.StringBuilder(complete.Length + 1);
+            Check(ctx.Writes == 17 && ctx.Written == complete
+                && GetWindowTextW(ctx.Window, combined, combined.Capacity) == complete.Length
+                && combined.ToString() == complete, "combined code readback");
+            Console.WriteLine("P03.08C rollover/page/empty/restart/original/escape OK");
         } finally {
             Check(SetKeyboardState(saved), "restore keyboard");
         }
@@ -997,7 +1030,7 @@ public static class ProbeCheck {
             if (clsid == new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520")) {
                 if (automatic == null) {
                     var bind = Marshal.GetDelegateForFunctionPointer<Bind>(NativeLibrary.GetExport(module, "KeyInkBindSnapshot"));
-                    var data = snapshot ?? System.Text.Encoding.UTF8.GetBytes("keyink-v1\na\t𡎚墨\t乙\t丙\t丁\t戊\t己\n");
+                    var data = snapshot ?? System.Text.Encoding.UTF8.GetBytes("keyink-v1\na\t𡎚墨\t乙\t丙\t丁\t戊\t己\naaaa\t甲\t乙\t丙\t丁\t戊\t庚\nc\t丙\n");
                     Check(bind(obj, data, (UIntPtr)data.Length) == 0, "snapshot");
                     Check(bind(obj, data, (UIntPtr)3) < 0, "bad snapshot");
                 }

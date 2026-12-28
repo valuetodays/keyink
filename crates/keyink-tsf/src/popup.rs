@@ -253,6 +253,7 @@ mod tests {
         fn IsWindowVisible(hwnd: Handle) -> i32;
         fn IsWindow(hwnd: Handle) -> i32;
         fn GetWindowTextLengthW(hwnd: Handle) -> i32;
+        fn GetWindowRect(hwnd: Handle, rect: *mut Rect) -> i32;
         fn SystemParametersInfoW(action: u32, param: u32, out: &mut Rect, flags: u32) -> i32;
     }
 
@@ -297,10 +298,17 @@ mod tests {
             assert_eq!(GetFocus(), edit);
             let x = work.right - 8;
             let y = work.bottom - 32;
-            for dpi in [96, 144] {
+            for dpi in [96, 120, 144, 168, 192] {
                 let panel = driver.panel(&focus).unwrap();
-                let popup = Popup::refresh(None, &panel, Rect::new(x, y, x, y + 20), dpi).unwrap();
+                let caret = Rect::new(x, y, x, y + 20);
+                let expected = place(caret, work, dpi, panel.lines().len()).unwrap();
+                let popup = Popup::refresh(None, &panel, caret, dpi).unwrap();
                 let hwnd = popup.hwnd;
+                let mut actual = Rect::default();
+                assert_ne!(GetWindowRect(hwnd, &mut actual), 0);
+                assert_eq!((actual.left, actual.top), (expected.left, expected.top));
+                assert_eq!(actual.right, expected.right);
+                assert_eq!(actual.bottom, expected.bottom);
                 assert_ne!(IsWindowVisible(hwnd), 0);
                 assert_eq!(GetWindowTextLengthW(hwnd), 0);
                 assert_eq!(GetFocus(), edit);

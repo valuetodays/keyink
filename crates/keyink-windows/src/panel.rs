@@ -52,7 +52,7 @@ pub fn place(caret: Rect, work: Rect, dpi: u32, rows: usize) -> Option<Rect> {
     let left = caret.left.min(work.right.checked_sub(width)?);
     let below = caret.bottom.checked_add(gap);
     let top = match below {
-        Some(y) if y.checked_add(height)? <= work.bottom => y,
+        Some(y) if y.checked_add(height).is_some_and(|b| b <= work.bottom) => y,
         _ => caret.top.checked_sub(gap)?.checked_sub(height)?,
     };
     if top < work.top {
@@ -112,6 +112,44 @@ mod tests {
         let private = driver.focus(Access::Sensitive);
         driver.press(&private, Key::Virtual(65));
         assert!(driver.panel(&private).is_none());
+    }
+
+    #[test]
+    fn monitor_corners_fit_without_covering_caret() {
+        let mut cases = 0;
+        for work in [
+            Rect::new(-1920, -120, 0, 920),
+            Rect::new(0, 40, 1920, 1080),
+            Rect::new(480, -1440, 3040, -40),
+        ] {
+            for dpi in [96, 120, 144, 168, 192] {
+                for rows in 1..=6 {
+                    for x in [work.left, work.right - 1] {
+                        for y in [work.top, work.bottom - 24] {
+                            let caret = Rect::new(x, y, x, y + 24);
+                            let panel = place(caret, work, dpi, rows).unwrap();
+                            assert!(panel.left >= work.left && panel.right <= work.right);
+                            assert!(panel.top >= work.top && panel.bottom <= work.bottom);
+                            assert!(panel.bottom < caret.top || panel.top > caret.bottom);
+                            assert!(panel.left < panel.right && panel.top < panel.bottom);
+                            cases += 1;
+                        }
+                    }
+                }
+                let seam = Rect::new(work.right, work.top, work.right, work.top + 24);
+                assert!(place(seam, work, dpi, 1).is_none());
+            }
+        }
+        assert_eq!(cases, 360);
+    }
+
+    #[test]
+    fn bottom_overflow_still_allows_placement_above() {
+        let work = Rect::new(0, i32::MAX - 800, 800, i32::MAX);
+        let caret = Rect::new(4, i32::MAX - 40, 4, i32::MAX - 20);
+        let panel = place(caret, work, 96, 6).unwrap();
+        assert_eq!(panel.bottom, caret.top - 4);
+        assert!(panel.top >= work.top);
     }
 
     #[test]
