@@ -16,4 +16,4 @@ KeyInk (键墨输入法) — A lightweight, extensible, open-source Wubi input m
 - [P02 外置词库与编译器](docs/07-p02-dictionaries.md)
 - [研发协作规范](AGENTS.md)
 - [Apache License 2.0](LICENSE)
-- [用户设置与默认值](docs/09-p04-settings.md) · [完整 JSON 示例](examples/settings.json)
+- [用户设置与默认值](docs/09-p04-settings.md) · [完整 JSON 示例](examples/settings.json) · [编辑器补全 Schema](examples/settings.schema.json)

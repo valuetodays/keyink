@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "KeyInk 键墨输入法",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "settings.version"
+  ],
+  "properties": {
+    "settings.version": {
+      "type": "integer",
+      "description": "配置 · 配置格式版本。",
+      "default": 2,
+      "const": 2
+    },
+    "input.autoCommitUnique": {
+      "type": "boolean",
+      "description": "输入 · 四码只有一个候选时自动上屏。",
+      "default": true
+    },
+    "input.fifthKey": {
+      "type": "string",
+      "description": "输入 · 第五码处理方式。visible 选当前页首项，first 选全部候选首项，wait 等待选词。",
+      "default": "visible",
+      "enum": [
+        "visible",
+        "first",
+        "wait"
+      ]
+    },
+    "input.rememberLanguagePerApp": {
+      "type": "boolean",
+      "description": "输入 · 在应用进程内记忆中英文状态，关闭后失焦恢复中文。",
+      "default": true
+    },
+    "punctuation.chinese": {
+      "type": "boolean",
+      "description": "标点 · 中文输入模式初始启用中文标点。",
+      "default": true
+    },
+    "punctuation.asciiDotAfterDigit": {
+      "type": "boolean",
+      "description": "标点 · 数字后保留半角点号，适用于小数、版本号和 IP 地址。",
+      "default": true
+    },
+    "shortcuts.shiftToggle": {
+      "type": "boolean",
+      "description": "快捷键 · 单按 Shift 取消组合并切换中英文。",
+      "default": true
+    },
+    "shortcuts.ctrlPeriod": {
+      "type": "boolean",
+      "description": "快捷键 · Ctrl + 主键盘句点切换中英文标点。",
+      "default": true
+    },
+    "candidate.pageSize": {
+      "type": "integer",
+      "description": "候选窗 · 每页候选数量，范围为 1 到 9。",
+      "default": 5,
+      "minimum": 1,
+      "maximum": 9
+    },
+    "candidate.orientation": {
+      "type": "string",
+      "description": "候选窗 · 候选排列方式。horizontal 横排，vertical 竖排。",
+      "default": "horizontal",
+      "enum": [
+        "horizontal",
+        "vertical"
+      ]
+    }
+  }
+}

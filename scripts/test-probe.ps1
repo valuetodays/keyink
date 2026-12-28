@@ -91,15 +91,15 @@ try {
             Write-TestSnapshot $baseFile "keyink-v1`naaaa`t甲`t乙`t丙`t丁`t戊`t己`t庚`nqvlf`t急转`n"
             Remove-Item -LiteralPath $settingsFile
             [ProbeCheck]::RunSettings($copy, $service, 1)
-            [IO.File]::WriteAllText($settingsFile, '{"version":1,"auto_commit_unique":false,"fifth_key":"first","page_size":4,"orientation":"vertical","shift_toggle":false,"ctrl_period":false,"ascii_dot_after_digit":false}')
+            [IO.File]::WriteAllText($settingsFile, '{"settings.version":2,"input.autoCommitUnique":false,"input.fifthKey":"first","candidate.pageSize":4,"candidate.orientation":"vertical","shortcuts.shiftToggle":false,"shortcuts.ctrlPeriod":false,"punctuation.asciiDotAfterDigit":false}')
             [ProbeCheck]::RunSettings($copy, $service, 2)
-            $invalid = '{"version":1,"auto_commit_unique":false,"page_size":0}'
+            $invalid = '{"settings.version":2,"input.autoCommitUnique":false,"candidate.pageSize":0}'
             [IO.File]::WriteAllText($settingsFile, $invalid)
             [ProbeCheck]::RunSettings($copy, $service, 3)
             if ([IO.File]::ReadAllText($settingsFile) -cne $invalid) {
                 throw 'Bad settings overwritten'
             }
-            [IO.File]::WriteAllText($settingsFile, '{"version":1,"page_size":9,"fifth_key":"wait","chinese_punctuation":false,"remember_language_per_app":false}')
+            [IO.File]::WriteAllText($settingsFile, '{"settings.version":2,"candidate.pageSize":9,"input.fifthKey":"wait","punctuation.chinese":false,"input.rememberLanguagePerApp":false}')
             [ProbeCheck]::RunSettings($copy, $service, 4)
             [IO.File]::WriteAllText($settingsFile, $savedSettings)
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"

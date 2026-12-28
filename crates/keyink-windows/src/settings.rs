@@ -25,17 +25,26 @@ pub enum Orientation {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    #[serde(default = "missing_version")]
+    #[serde(rename = "settings.version", default = "missing_version")]
     pub version: u8,
-    pub ascii_dot_after_digit: bool,
+    #[serde(rename = "input.autoCommitUnique")]
     pub auto_commit_unique: bool,
+    #[serde(rename = "input.fifthKey")]
     pub fifth_key: FifthKey,
-    pub shift_toggle: bool,
-    pub ctrl_period: bool,
-    pub chinese_punctuation: bool,
-    pub page_size: u8,
-    pub orientation: Orientation,
+    #[serde(rename = "input.rememberLanguagePerApp")]
     pub remember_language_per_app: bool,
+    #[serde(rename = "punctuation.chinese")]
+    pub chinese_punctuation: bool,
+    #[serde(rename = "punctuation.asciiDotAfterDigit")]
+    pub ascii_dot_after_digit: bool,
+    #[serde(rename = "shortcuts.shiftToggle")]
+    pub shift_toggle: bool,
+    #[serde(rename = "shortcuts.ctrlPeriod")]
+    pub ctrl_period: bool,
+    #[serde(rename = "candidate.pageSize")]
+    pub page_size: u8,
+    #[serde(rename = "candidate.orientation")]
+    pub orientation: Orientation,
 }
 
 fn missing_version() -> u8 {
@@ -45,7 +54,7 @@ fn missing_version() -> u8 {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             ascii_dot_after_digit: true,
             auto_commit_unique: true,
             fifth_key: FifthKey::Visible,
@@ -59,13 +68,67 @@ impl Default for Settings {
     }
 }
 
+// Keep the v1 wire format separate so mixed files cannot silently lose options.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Legacy {
+    version: u8,
+    auto_commit_unique: bool,
+    fifth_key: FifthKey,
+    remember_language_per_app: bool,
+    chinese_punctuation: bool,
+    ascii_dot_after_digit: bool,
+    shift_toggle: bool,
+    ctrl_period: bool,
+    page_size: u8,
+    orientation: Orientation,
+}
+
+impl Default for Legacy {
+    fn default() -> Self {
+        let current = Settings::default();
+        Self {
+            version: 0,
+            auto_commit_unique: current.auto_commit_unique,
+            fifth_key: current.fifth_key,
+            remember_language_per_app: current.remember_language_per_app,
+            chinese_punctuation: current.chinese_punctuation,
+            ascii_dot_after_digit: current.ascii_dot_after_digit,
+            shift_toggle: current.shift_toggle,
+            ctrl_period: current.ctrl_period,
+            page_size: current.page_size,
+            orientation: current.orientation,
+        }
+    }
+}
+
+impl Legacy {
+    fn upgrade(self) -> Result<Settings> {
+        if self.version != 1 {
+            return Err("Expected legacy version 1");
+        }
+        Ok(Settings {
+            version: 2,
+            auto_commit_unique: self.auto_commit_unique,
+            fifth_key: self.fifth_key,
+            remember_language_per_app: self.remember_language_per_app,
+            chinese_punctuation: self.chinese_punctuation,
+            ascii_dot_after_digit: self.ascii_dot_after_digit,
+            shift_toggle: self.shift_toggle,
+            ctrl_period: self.ctrl_period,
+            page_size: self.page_size,
+            orientation: self.orientation,
+        })
+    }
+}
+
 impl Settings {
     fn validate(&self) -> Result<()> {
-        if self.version != 1 {
-            return Err("Expected settings version 1");
+        if self.version != 2 {
+            return Err("Expected settings.version 2");
         }
         if !(1..=9).contains(&self.page_size) {
-            return Err("Expected page_size between 1 and 9");
+            return Err("Expected candidate.pageSize between 1 and 9");
         }
         Ok(())
     }
@@ -78,7 +141,12 @@ impl Settings {
         if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
             return Err("Expected a JSON object");
         }
-        let settings: Self = serde_json::from_slice(bytes).map_err(|_| "Invalid settings JSON")?;
+        let settings = match serde_json::from_slice::<Self>(bytes) {
+            Ok(current) => current,
+            Err(_) => serde_json::from_slice::<Legacy>(bytes)
+                .map_err(|_| "Invalid settings JSON")?
+                .upgrade()?,
+        };
         settings.validate()?;
         Ok(settings)
     }
@@ -143,6 +211,10 @@ mod tests {
         let example = include_bytes!("../../../examples/settings.json");
         let defaults = Settings::default();
         assert_eq!(Settings::parse(example), Ok(defaults));
+        let example = std::str::from_utf8(example).unwrap().replace("\r\n", "\n");
+        assert_eq!(defaults.json().unwrap(), example);
+        let partial_v2 = br#"{"settings.version":2,"candidate.pageSize":6}"#;
+        assert_eq!(Settings::parse(partial_v2).unwrap().page_size, 6);
         assert_eq!(Settings::parse(br#"{"version":1}"#), Ok(defaults));
         let partial = br#"{"version":1,"shift_toggle":false,"orientation":"vertical"}"#;
         let loaded = Settings::parse(partial).unwrap();
@@ -152,10 +224,47 @@ mod tests {
     }
 
     #[test]
+    fn migrate_all_legacy_fields_and_verify_schema_defaults() {
+        let legacy = br#"{
+            "version":1,"auto_commit_unique":false,"fifth_key":"first",
+            "remember_language_per_app":false,"chinese_punctuation":false,
+            "ascii_dot_after_digit":false,"shift_toggle":false,"ctrl_period":false,
+            "page_size":7,"orientation":"vertical"
+        }"#;
+        let current = br#"{
+            "settings.version":2,"input.autoCommitUnique":false,"input.fifthKey":"first",
+            "input.rememberLanguagePerApp":false,"punctuation.chinese":false,
+            "punctuation.asciiDotAfterDigit":false,"shortcuts.shiftToggle":false,
+            "shortcuts.ctrlPeriod":false,"candidate.pageSize":7,"candidate.orientation":"vertical"
+        }"#;
+        let loaded = Settings::parse(legacy).unwrap();
+        assert_eq!(Settings::parse(current), Ok(loaded));
+        let expected: serde_json::Value = serde_json::from_slice(current).unwrap();
+        assert_eq!(serde_json::to_value(loaded).unwrap(), expected);
+
+        let bytes = include_bytes!("../../../examples/settings.schema.json");
+        let schema: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        let props = schema["properties"].as_object().unwrap();
+        let defaults = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(props.len(), defaults.as_object().unwrap().len());
+        for (key, spec) in props {
+            assert!(key.contains('.'));
+            assert_eq!(defaults[key], spec["default"]);
+        }
+    }
+
+    #[test]
     fn reject_invalid_or_ambiguous_files() {
         for invalid in [
             "{}",
             "[]",
+            r#"{"settings.version":1}"#,
+            r#"{"settings.version":3}"#,
+            r#"{"settings.version":2,"page_size":4}"#,
+            r#"{"version":1,"candidate.pageSize":4}"#,
+            r#"{"settings.version":2,"candidate":{"pageSize":5}}"#,
+            r#"{"settings.version":2,"candidate.pageSize":1,"candidate.pageSize":2}"#,
+            r#"{"settings.version":2,"candidate.pageSize":10}"#,
             r#"{"version":2}"#,
             r#"{"version":1,"version":1}"#,
             r#"{"version":1,"page_size":0}"#,
