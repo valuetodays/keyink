@@ -1040,6 +1040,124 @@ public static class ProbeCheck {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate void ReleaseGate();
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint Counter();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool GetModuleHandleExW(uint flags, string path, out IntPtr handle);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr GetModuleHandleW(string path);
+
+    // Called only in an isolated child. No delegate is invoked after Free.
+    public static void RunLoading(string path, string mode) {
+        var service = new Guid("3b9a748e-539a-48be-81aa-2d5ee707f520");
+        if (mode == "recover") {
+            RunFirstKey(path, service);
+            return;
+        }
+        IntPtr module = NativeLibrary.Load(path);
+        T Export<T>(string name) where T : Delegate {
+            return Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(module, name));
+        }
+        var started = Export<Counter>("KeyInkTestStarted");
+        var ready = Export<Counter>("KeyInkReadyCount");
+        var status = Export<SnapshotStatus>("KeyInkSnapshotStatus");
+        var unload = Export<CanUnload>("DllCanUnloadNow");
+        var get = Export<GetClass>("DllGetClassObject");
+        var factory = Factory(get, new Guid("00000001-0000-0000-C000-000000000046"), service);
+        var tip = new Guid("AA80E7F7-2021-11D2-93E0-0060B067B86E");
+        Check(Slot<Create>(factory, 3)(factory, IntPtr.Zero, ref tip, out IntPtr obj) == 0,
+            "loading create");
+        Check(Release(factory) == 0 && started() == 0 && ready() == 0, "fresh factory");
+        var start = Slot<Activate>(obj, 3);
+        var stop = Slot<Deactivate>(obj, 4);
+        var hosts = new Manager[] { new Manager(), new Manager() };
+        int active = -1;
+        void ActivateHost(int index) {
+            var ptr = Marshal.GetIUnknownForObject(hosts[index]);
+            try {
+                Check(active == -1 && start(obj, ptr, 42) == 0, "loading activate");
+                active = index;
+                Check(hosts[index].Current != IntPtr.Zero
+                    && hosts[1 - index].Current == IntPtr.Zero, "exclusive sink");
+            } finally {
+                Marshal.Release(ptr);
+            }
+        }
+        void StopHost() {
+            Check(active >= 0 && stop(obj) == 0 && hosts[active].Current == IntPtr.Zero,
+                "loading stop");
+            active = -1;
+        }
+        void DropProcessor() {
+            Check(Release(obj) == 0 && unload() == 0, "final processor release");
+        }
+        void Pending() {
+            Check(started() == 1 && status(obj) == 0 && ready() == 0, "pending worker");
+        }
+        ActivateHost(0);
+        Check(System.Threading.SpinWait.SpinUntil(() => started() == 1, 10000), "worker entry");
+        Pending();
+        if (mode == "abort") {
+            Console.WriteLine("worker-blocked");
+            Console.Out.Flush();
+            Console.ReadLine();
+            throw new InvalidOperationException("termination expected");
+        }
+        StopHost();
+        Pending();
+        if (mode == "detach") {
+            DropProcessor();
+            NativeLibrary.Free(module);
+            // This API cannot load a missing DLL. Flags zero acquires an owned reference.
+            Check(GetModuleHandleExW(0, path, out module), "worker lost module");
+            PendingModule(module);
+            NativeLibrary.Free(module);
+            Check(System.Threading.SpinWait.SpinUntil(() => GetModuleHandleW(path) == IntPtr.Zero,
+                10000), "worker module still loaded");
+            RunFirstKey(path, service);
+            return;
+        }
+        if (mode == "switch") {
+            for (int i = 1; i <= 100; i++) {
+                ActivateHost(i % 2);
+                Pending();
+                StopHost();
+            }
+            Check(hosts[0].Count == 51 && hosts[1].Count == 50, "switch count");
+            ActivateHost(1);
+        } else if (mode == "bind") {
+            var data = System.Text.Encoding.UTF8.GetBytes("keyink-v1\nqvlf\t急转\n");
+            Check(Export<Bind>("KeyInkBindSnapshot")(obj, data, (UIntPtr)data.Length) == 0,
+                "explicit bind");
+        } else {
+            Check(mode == "stopped", "unknown loader scenario");
+        }
+        Export<ReleaseGate>("KeyInkTestPublish")();
+        Check(System.Threading.SpinWait.SpinUntil(() => ready() == 1, 10000)
+            && status(obj) == 1 && started() == 1, "single publication");
+        if (active == -1) {
+            Check(hosts[0].Current == IntPtr.Zero && hosts[1].Current == IntPtr.Zero,
+                "inactive publication");
+            ActivateHost(1);
+        }
+        Replay(hosts[1], null, false, null, mode == "bind" ? "急转" : "键墨", null);
+        StopHost();
+        Check(ready() == 1 && started() == 1, "duplicate load");
+        DropProcessor();
+        NativeLibrary.Free(module);
+    }
+
+    private static void PendingModule(IntPtr handle) {
+        var entered = Marshal.GetDelegateForFunctionPointer<Counter>(
+            NativeLibrary.GetExport(handle, "KeyInkTestStarted"));
+        Check(entered() == 1, "unexpected worker count");
+        var publish = Marshal.GetDelegateForFunctionPointer<ReleaseGate>(
+            NativeLibrary.GetExport(handle, "KeyInkTestPublish"));
+        publish();
+    }
+
     public static void RunFirstKey(string path, Guid service) {
         RunCase(path, service, null, false, "键墨", true);
     }
@@ -1076,6 +1194,8 @@ public static class ProbeCheck {
             Exercise(getClass, unload, service);
             Check(NativeLibrary.TryGetExport(module, "KeyInkTestPublish", out var address) == gated,
                 "test gate isolation");
+            Check(NativeLibrary.TryGetExport(module, "KeyInkTestStarted", out _) == gated,
+                "worker counter isolation");
             Action releaseGate = null;
             if (gated) {
                 var gate = Marshal.GetDelegateForFunctionPointer<ReleaseGate>(address);
