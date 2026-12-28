@@ -1,0 +1,214 @@
+// Disposable Windows CI only. The probe must never become the default TIP.
+#include <windows.h>
+#include <msctf.h>
+#include <wrl/client.h>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <filesystem>
+
+using Microsoft::WRL::ComPtr;
+namespace {
+constexpr GUID service{0xa8c9f20e, 0x680b, 0x4ab8, {0x8a,0xa5,0xf8,0xbe,0x0f,0xa8,0xd6,0x41}};
+constexpr GUID profile{0xfd70dc31, 0xfb3a, 0x454e, {0xa7,0x88,0x57,0x03,0x76,0xe4,0x93,0xbe}};
+constexpr LANGID language = 0x0804;
+constexpr wchar_t label[] = L"KeyInk isolated CI probe";
+constexpr wchar_t cls[] = L"CLSID\\{A8C9F20E-680B-4AB8-8AA5-F8BE0FA8D641}";
+const std::wstring machine = std::wstring(L"SOFTWARE\\Classes\\") + cls;
+const std::wstring server = machine + L"\\InprocServer32";
+constexpr wchar_t tip[] = L"SOFTWARE\\Microsoft\\CTF\\TIP\\{A8C9F20E-680B-4AB8-8AA5-F8BE0FA8D641}";
+
+void require(bool ok, const char* what) {
+    if (!ok) {
+        throw std::runtime_error(what);
+    }
+}
+void check(HRESULT hr, const char* what) {
+    if (hr != S_OK) {
+        std::fprintf(stderr, "%s hr=0x%08lx\n", what, static_cast<unsigned long>(hr));
+        throw std::runtime_error(what);
+    }
+}
+bool hosted(const wchar_t* key, const wchar_t* expected) {
+    wchar_t value[64]{};
+    DWORD n = GetEnvironmentVariableW(key, value, 64);
+    return n > 0 && n < 64 && wcscmp(value, expected) == 0;
+}
+bool absent(HKEY root, const wchar_t* path) {
+    HKEY handle = nullptr;
+    auto result = RegOpenKeyExW(root, path, 0, KEY_READ, &handle);
+    if (result == ERROR_SUCCESS) {
+        RegCloseKey(handle);
+        return false;
+    }
+    require(result == ERROR_FILE_NOT_FOUND, "registry read denied or unexpected error");
+    return true;
+}
+struct Key {
+    HKEY handle = nullptr;
+    explicit Key(const std::wstring& path) {
+        DWORD action = 0;
+        require(RegCreateKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, nullptr, 0,
+            KEY_SET_VALUE, nullptr, &handle, &action) == ERROR_SUCCESS, "create COM key");
+        if (action != REG_CREATED_NEW_KEY) {
+            RegCloseKey(handle);
+            throw std::runtime_error("existing COM registration");
+        }
+    }
+    Key(const Key&) = delete;
+    Key& operator=(const Key&) = delete;
+    ~Key() { RegCloseKey(handle); }
+    void write(const wchar_t* name, const std::wstring& value) {
+        DWORD bytes = static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t));
+        require(RegSetValueExW(handle, name, 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(value.c_str()), bytes) == ERROR_SUCCESS, "write COM value");
+    }
+};
+
+struct Injected {};
+struct Registration {
+    ComPtr<ITfInputProcessorProfiles> profiles;
+    ComPtr<ITfCategoryMgr> categories;
+    bool root = false, inproc = false, registered = false, keyboard = false, added = false;
+    Registration() {
+        check(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(&profiles)), "profiles manager");
+        check(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(&categories)), "category manager");
+    }
+    void clean_state() {
+        require(absent(HKEY_CLASSES_ROOT, cls) && absent(HKEY_LOCAL_MACHINE, machine.c_str())
+            && absent(HKEY_LOCAL_MACHINE, tip) && absent(HKEY_CURRENT_USER, tip),
+            "existing or residual probe registration");
+    }
+    void verify_conflict() {
+        // A second transaction must leave the first one's installation intact.
+        Registration other;
+        bool refused = false;
+        try {
+            other.clean_state();
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        require(refused && other.remove(), "existing registration was not protected");
+        readback();
+    }
+    void readback() {
+        ComPtr<ITfTextInputProcessor> processor;
+        check(CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(&processor)), "registered COM activation");
+        GUID found{};
+        const GUID* list[] = {&GUID_TFCAT_TIP_KEYBOARD};
+        check(categories->FindClosestCategory(service, &found, list, 1), "category readback");
+        require(found == GUID_TFCAT_TIP_KEYBOARD, "unexpected category");
+        BSTR actual = nullptr;
+        HRESULT hr = profiles->GetLanguageProfileDescription(service, language, profile, &actual);
+        bool same = actual && std::wstring_view(actual, SysStringLen(actual)) == label;
+        SysFreeString(actual);
+        check(hr, "profile readback");
+        require(same, "profile description changed");
+    }
+    void install(const std::wstring& path, int fault) {
+        if (added) {
+            readback();
+            return;
+        }
+        clean_state();
+        {
+            Key parent(machine);
+            root = true;
+            Key entry(server);
+            inproc = true;
+            entry.write(nullptr, path);
+            entry.write(L"ThreadingModel", L"Apartment");
+        }
+        if (fault == 1) {
+            throw Injected{};
+        }
+        check(profiles->Register(service), "register TIP");
+        registered = true;
+        if (fault == 2) {
+            throw Injected{};
+        }
+        check(categories->RegisterCategory(service, GUID_TFCAT_TIP_KEYBOARD, service), "keyboard category");
+        keyboard = true;
+        if (fault == 3) {
+            throw Injected{};
+        }
+        check(profiles->AddLanguageProfile(service, language, profile, label,
+            static_cast<ULONG>(wcslen(label)), nullptr, 0, 0), "add profile");
+        added = true;
+        if (fault == 4) {
+            throw Injected{};
+        }
+        readback();
+    }
+    // Reverse only completed steps. Continue cleanup even if one removal fails.
+    bool remove() noexcept {
+        if (added && profiles->RemoveLanguageProfile(service, language, profile) == S_OK) {
+            added = false;
+        }
+        if (keyboard && categories->UnregisterCategory(service, GUID_TFCAT_TIP_KEYBOARD, service) == S_OK) {
+            keyboard = false;
+        }
+        if (registered && profiles->Unregister(service) == S_OK) {
+            registered = false;
+        }
+        if (inproc && RegDeleteKeyW(HKEY_LOCAL_MACHINE, server.c_str()) == ERROR_SUCCESS) {
+            inproc = false;
+        }
+        if (root && RegDeleteKeyW(HKEY_LOCAL_MACHINE, machine.c_str()) == ERROR_SUCCESS) {
+            root = false;
+        }
+        return !(root || inproc || registered || keyboard || added);
+    }
+    ~Registration() {
+        if (!remove()) {
+            std::fprintf(stderr, "probe cleanup incomplete\n");
+        }
+    }
+};
+
+void run() {
+    const auto dll = std::filesystem::canonical(L"target/debug/keyink_tsf_probe.dll").wstring();
+    for (int fault : {1, 2, 3, 4, 0, 0}) {
+        Registration test;
+        bool injected = false;
+        try {
+            test.install(dll, fault);
+            test.install(dll, 0);
+            test.verify_conflict();
+            std::puts("registration conflict=refused original=readable");
+        } catch (const Injected&) {
+            injected = true;
+        }
+        require(injected == (fault != 0), "fault checkpoint missed");
+        require(test.remove(), "reverse cleanup");
+        require(test.remove(), "repeat cleanup");
+        test.clean_state();
+        std::printf("registration checkpoint=%d cleanup=clean result=OK\n", fault);
+    }
+}
+}
+
+int main() {
+    static_assert(sizeof(void*) == 8);
+    if (!hosted(L"GITHUB_ACTIONS", L"true") || !hosted(L"KEYINK_RUNNER_ENVIRONMENT", L"github-hosted")) {
+        std::fprintf(stderr, "requires a disposable GitHub-hosted runner\n");
+        return 2;
+    }
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr)) {
+        return 3;
+    }
+    int status = 0;
+    try {
+        run();
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "registration failed: %s\n", error.what());
+        status = 1;
+    }
+    CoUninitialize();
+    return status;
+}

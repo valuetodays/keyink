@@ -72,3 +72,14 @@ Ubuntu 继续 fmt 全仓，Clippy、构建、测试将 --workspace 替换为 --p
 预期空管理器返回 E_POINTER、零 ID 返回 E_INVALIDARG，失败后仍为空闲。首次激活成功，重复激活返回 E_UNEXPECTED，停用后重复停用返回 S_FALSE，允许重新激活。引用归零后恢复可卸载。上述重复调用策略为探针约定。沿用三轮检查和 B 阶段回归，失败不得跳过。回退可撤销本次提交。
 
 本项仅核验接口和状态切换。系统自动激活、注册、语言配置切换、真实按键、编辑会话和桌面验收均未覆盖。
+
+2026-12-28 · [PR #5](https://github.com/valuetodays/keyink/pull/5) head 26b8a28efae8023fea1091e55859d58e1eed1343。[PR CI #7](https://github.com/valuetodays/keyink/actions/runs/52213202367) 受测 a9230efb1e19f28deef0a124359e695c7ea35e62，[Main CI #8](https://github.com/valuetodays/keyink/actions/runs/52213302733) 受测 378636d8fe4c9bd328f54caea590f0049acafec9。两轮均为 Windows 20 秒、Ubuntu 8 秒，各端核心 2/2，零失败忽略，Windows 生命周期各 3/3。
+
+## P00.02D · 临时 Windows 注册和回滚
+
+Windows 托管 runner 单独执行 scripts/verify-registration.ps1。日常 verify.sh 不写注册表。使用 Windows SDK 和 MSVC 构建测试宿主，直接调用 SDK 的类型化接口，产品 DLL 仍为 Rust。只适用于隔离的 x64 临时管理员环境，涉及 HKLM，不是用户安装程序。环境标记只用于防误运行。
+
+1. 核对探针 CLSID 在合并视图和机器视图不存在，同时检查机器及当前用户的 TIP 项。冲突或读取错误即停止，不接管其他注册。
+2. 在机器 COM 视图创建 Apartment 服务，依次调用 [Register](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-register)、[RegisterCategory](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcategorymgr-registercategory)、[AddLanguageProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-addlanguageprofile)。简体中文 0x0804，测试配置 FD70DC31-FB3A-454E-AB9E-57A3076E4BBE。不启用或设为默认。
+3. 逐个完成点注入异常，逆序移除已完成的配置、类别、服务和本次创建的 COM 键。正常流程用 CoCreateInstance 请求 ITfTextInputProcessor，核对类别和描述。重复安装只做同事务读回。另建事务验证冲突预检拒绝，并再次核对原注册可读。每轮执行两次清理并查残留，正常流程重新安装复测。
+4. 预期四个异常检查点及两轮正常均成功。失败保留日志并销毁临时 runner。回退撤销本批变更。进程强杀、跨进程接管、安装包、语言切换、真实桌面激活和 Win + Space 暂未验证。
