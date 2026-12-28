@@ -8,7 +8,6 @@ const ACTION: u32 = 0x8001;
 const WM_COMMAND: u32 = 0x111;
 
 #[repr(C)]
-#[derive(Default)]
 struct Message {
     hwnd: Handle,
     message: u32,
@@ -17,6 +16,20 @@ struct Message {
     time: u32,
     point: [i32; 2],
     private: u32,
+}
+
+impl Default for Message {
+    fn default() -> Self {
+        Self {
+            hwnd: null_mut(),
+            message: 0,
+            wp: 0,
+            lp: 0,
+            time: 0,
+            point: [0; 2],
+            private: 0,
+        }
+    }
 }
 
 #[link(name = "kernel32")]
@@ -107,7 +120,7 @@ impl Dialog {
         // SAFETY: controls belong to this dialog, SW_SHOWNA does not move focus.
         unsafe {
             let child = GetDlgItem(self.0, id.into());
-            ShowWindow(child, if visible { 8 } else { 0 });
+            ShowWindow(child, 8 * i32::from(visible));
         }
     }
 
@@ -117,7 +130,10 @@ impl Dialog {
     }
 
     pub(super) fn add(&self, id: u16, label: &str) -> bool {
-        let msg = if id == super::MENU { 0x180 } else { 0x143 };
+        let msg = match id {
+            super::MENU => 0x180,
+            _ => 0x143,
+        };
         // SAFETY: LB_ADDSTRING and CB_ADDSTRING copy the UTF-16 buffer immediately.
         unsafe {
             SendDlgItemMessageW(self.0, id.into(), msg, 0, wide(label).as_ptr() as isize) >= 0
@@ -130,7 +146,10 @@ impl Dialog {
             super::FIFTH | super::SIZE | super::DIRECTION => (0x147, 0x14e),
             _ => (0xf0, 0xf1),
         };
-        let msg = if value.is_some() { set } else { get };
+        let msg = match value {
+            Some(_) => set,
+            None => get,
+        };
         // SAFETY: selection and check-state messages take integers, never pointers.
         unsafe {
             SendDlgItemMessageW(self.0, id.into(), msg, value.unwrap_or_default(), 0) as usize
