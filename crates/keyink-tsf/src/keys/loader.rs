@@ -8,6 +8,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::ptr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 pub(super) type Slot = Arc<OnceLock<Option<Arc<Data>>>>;
@@ -22,6 +23,15 @@ unsafe extern "system" {
     fn FreeLibrary(module: Handle) -> i32;
     fn FreeLibraryWhenCallbackReturns(instance: Handle, module: Handle);
     fn TrySubmitThreadpoolCallback(callback: Callback, arg: Handle, env: Handle) -> i32;
+}
+
+static READY: AtomicU32 = AtomicU32::new(0);
+
+/// Module-wide successful automatic publications, for fresh-process diagnostics.
+/// This does not describe the current processor or expose any snapshot data.
+#[unsafe(no_mangle)]
+pub extern "system" fn KeyInkReadyCount() -> u32 {
+    READY.load(Ordering::Acquire)
 }
 
 struct Job {
@@ -57,7 +67,10 @@ unsafe extern "system" fn load(instance: Handle, arg: Handle) {
     let job = unsafe { Box::from_raw(arg.cast::<Job>()) };
     unsafe { FreeLibraryWhenCallbackReturns(instance, job.module) };
     let result = std::panic::catch_unwind(|| discover(job.module)).unwrap_or(None);
-    let _ = job.output.set(result);
+    let ready = result.is_some();
+    if job.output.set(result).is_ok() && ready {
+        READY.fetch_add(1, Ordering::Release);
+    }
 }
 
 fn discover(module: Handle) -> Option<Arc<Data>> {

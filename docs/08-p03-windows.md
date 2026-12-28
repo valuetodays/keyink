@@ -13,6 +13,7 @@
 | P03.07A | 外置快照 | 正式 DLL 自动发现、完整性检查、基础回退与按键透传 |
 | P03.07B | 本地试用目录 | 只读编译、可选扩展、拒绝覆盖、正式 DLL 回放 |
 | P03.07C | 只读预检 | 注册冲突、DLL 类型和快照完整性 |
+| P03.07D | 注册后自动加载 | 独立进程激活时间、就绪时间及进程内存增量 |
 
 ## P03.01–03 约定
 
@@ -241,3 +242,27 @@ pwsh -NoProfile -File scripts/check-trial.ps1 -Directory D:\trial\v1
 只检查当前机器与用户的 64 位 COM 和 TIP 冲突，可改用 `-RegistrationOnly`。使用 [OpenSubKey](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.registrykey.opensubkey) 只读访问。出现 REGISTRATION_EXISTS 时保留已有配置，REGISTRY_UNREADABLE 表示无法确认。不会自动清理。
 
 目录模式额外要求固定本地盘、非重解析点目录与文件。通过 PEReader 读取 DLL 头，要求 x64 PE32+ DLL。可用 -ExpectedDllSha256 与独立可信摘要比对。基础快照必需，扩展快照可选，存在时必须通过大小、SHA-256、UTF-8、文件头和末尾换行检查。失败只返回类别，含 DIRECTORY_INVALID、DLL_INVALID、BASE_INVALID、ACTIVE_INVALID。此检查不加载 DLL，不解析所有编码语义，也不验证数字签名或替代真实宿主输入回放。目标目录和父目录应可信且静止。
+
+[PR #45](https://github.com/valuetodays/keyink/pull/45) 合并至 `64c177c924ab7a608b98b0ef5d3ae1bfdf004511`。[Main CI #133](https://github.com/valuetodays/keyink/actions/runs/52268073192) Windows 102/102、Ubuntu 99/99，12 轮注册冲突检测与恢复复查通过。
+
+## P03.07D 注册服务的首次加载
+
+在一次性 GitHub 托管 Windows x64 runner 中，scripts/measure-trial.ps1 将基础快照独占复制到 Release DLL 目录。拒绝覆盖和额外活动快照。每个样本启动新进程，注册产品，先创建 COM 对象保持模块存活，再通过 ActiveProfile.start 让 Windows 激活服务。检查前台服务 CLSID 和模块只读计数 KeyInkReadyCount 从零变为正数。仅在后台自动加载成功并发布结果后递增，不能用于判断指定实例当前是否仍就绪。不手动绑定词库。就绪后停用并反注册，再用另一进程验证类不存在。常规 CI 仅做一轮合成样本，固定原表专项使用 test-full-dictionary.ps1 的 -MeasureRegistered 开关。
+
+计时从 ActiveProfile.start 调用前到其返回，以及从同一起点到首次观察就绪。轮询间隔请求 1 ms，调度延迟包含在观测值中。配置准备及必要的临时语言匹配计入。注册、初始 COM 创建、首次按键和显示不计入。用 [PROCESS_MEMORY_COUNTERS_EX](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex) 分别记录激活前与观察就绪时进程私有提交量及工作集的差值，单位 KiB，包含线程池等开销，不代表峰值或稳定驻留量。无显示测点，不涉及缩放。每个新进程不预热，操作系统缓存不清空。按最近秩统计，失败直接中止，无性能门槛。
+
+
+[PR CI #134](https://github.com/valuetodays/keyink/actions/runs/52269345826) 合成样本中，宿主自行调用处理器 Activate 返回 0x80070057。改为沿用注册回归的系统激活流程。
+
+### 完整基础快照实测
+
+[PR CI #135](https://github.com/valuetodays/keyink/actions/runs/52269768922) 提交 `ec4d1c1fb82b3260dcf55642e75cbbde8705daa4`，Windows Server 2022 x64，AMD EPYC 7763，4 逻辑处理器，16379 MiB RAM。固定 rime/rime-wubi 版本 `3c3ae84262477f41dadb20aff6bc2b39fa3b38de`，原表前后校验通过，生成 1,324,573 字节基础快照。Release 独立进程 20/20 轮通过，逐轮复查注销。专项脚本用时 3959 ms。
+
+| 指标 | P50 | P95 | P99（本次等于最大值） |
+| --- | ---: | ---: | ---: |
+| 配置激活返回（ms） | 0.937 | 1.189 | 1.239 |
+| 首次观察到自动加载成功（ms） | 76.707 | 103.636 | 105.074 |
+| 私有提交量增量（KiB） | 25580 | 25588 | 25588 |
+| 工作集增量（KiB） | 25000 | 25000 | 25008 |
+
+两个耗时共用起点，不能相加。配置已返回时词库可能仍在加载。后续应单独验证这段时间内的首键行为。20 轮不足以估计稳定的尾延迟。常规工作流已恢复合成样本，不下载或分发原表。

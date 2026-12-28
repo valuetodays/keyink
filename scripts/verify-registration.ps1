@@ -87,6 +87,19 @@ try {
     } finally {
         $env:KEYINK_TEST_TRANSACTION = $prior
     }
+    $fixture = [IO.Path]::GetTempFileName()
+    try {
+        $data = [Text.Encoding]::UTF8.GetBytes("keyink-v1`nqvlf`t键墨`n")
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            [IO.File]::WriteAllBytes($fixture, ($sha.ComputeHash($data) + $data))
+        } finally {
+            $sha.Dispose()
+        }
+        & (Join-Path $PSScriptRoot 'measure-trial.ps1') -Snapshot $fixture -Samples 1
+    } finally {
+        [IO.File]::Delete($fixture)
+    }
     $result = 0
 }
 finally {
