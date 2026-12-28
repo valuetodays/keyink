@@ -45,11 +45,34 @@ pub enum Outcome {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Commit {
     Applied,
+    /// Host refused the old text. Return the fifth key exactly once.
+    Unconsumed(char),
     Rejected,
     Stale,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unique {
+    Manual,
+    Auto,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fifth {
+    Wait,
+    First,
+    Visible,
+}
+
+/// No implicit product defaults. Policy stays fixed for this session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Policy {
+    pub unique: Unique,
+    pub fifth: Fifth,
+}
+
 struct Pending {
+    next: Option<char>,
     ticket: Ticket,
     text: String,
 }
@@ -61,10 +84,11 @@ pub struct Session<D> {
     start: usize,
     size: NonZeroUsize,
     pending: Option<Pending>,
+    policy: Policy,
 }
 
 impl<D: Snapshot> Session<D> {
-    pub fn new(snapshot: Arc<D>, size: NonZeroUsize) -> Self {
+    pub fn new(snapshot: Arc<D>, size: NonZeroUsize, policy: Policy) -> Self {
         Self {
             latest: snapshot,
             active: None,
@@ -72,6 +96,7 @@ impl<D: Snapshot> Session<D> {
             start: 0,
             size,
             pending: None,
+            policy,
         }
     }
 
@@ -137,7 +162,17 @@ impl<D: Snapshot> Session<D> {
     fn edit(&mut self, input: Input) -> Outcome {
         match self.buffer.apply(input) {
             Change::Pass => Outcome::Pass,
-            Change::Full(c) => Outcome::Full(c),
+            Change::Full(c) => {
+                let index = match self.policy.fifth {
+                    Fifth::Wait => return Outcome::Full(c),
+                    Fifth::First => 0,
+                    Fifth::Visible => self.start,
+                };
+                let Some(word) = self.matches().get(index) else {
+                    return Outcome::Full(c);
+                };
+                self.submit(word.clone(), Some(c))
+            }
             Change::Cleared => {
                 self.reset_context();
                 Outcome::Cleared
@@ -145,6 +180,11 @@ impl<D: Snapshot> Session<D> {
             Change::Updated => {
                 self.start = 0;
                 self.active.get_or_insert_with(|| Arc::clone(&self.latest));
+                if self.policy.unique == Unique::Auto && self.code().len() == 4 {
+                    if let [word] = self.matches() {
+                        return self.submit(word.clone(), None);
+                    }
+                }
                 Outcome::Updated
             }
         }
@@ -157,10 +197,15 @@ impl<D: Snapshot> Session<D> {
         let Some(text) = self.page().get(index) else {
             return Outcome::Invalid;
         };
+        self.submit(text.clone(), None)
+    }
+
+    fn submit(&mut self, text: String, next: Option<char>) -> Outcome {
         let ticket = Ticket(Arc::new(()));
         self.pending = Some(Pending {
             ticket: ticket.clone(),
-            text: text.clone(),
+            text,
+            next,
         });
         Outcome::Submit(ticket)
     }
@@ -176,9 +221,13 @@ impl<D: Snapshot> Session<D> {
             return Commit::Stale;
         }
         if !write(&pending.text) {
-            return Commit::Rejected;
+            return pending.next.map_or(Commit::Rejected, Commit::Unconsumed);
         }
         self.reset_context();
+        if let Some(c) = pending.next {
+            // Full(c) guarantees one valid letter. Use the latest snapshot.
+            self.edit(Input::Letter(c));
+        }
         Commit::Applied
     }
 }
