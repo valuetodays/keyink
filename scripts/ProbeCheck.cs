@@ -185,7 +185,10 @@ public static class ProbeCheck {
             if (cookie != 124 || flags != 1 || range != IntPtr.Zero || Reject) {
                 return -1;
             }
-            Written += Marshal.PtrToStringUni(text, length);
+            var value = Marshal.PtrToStringUni(text, length);
+            // EM_REPLACESEL targets only the hidden test-owned Edit.
+            SendMessageW(Window, 0x00C2, IntPtr.Zero, value);
+            Written += value;
             return 0;
         }
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -391,6 +394,11 @@ public static class ProbeCheck {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int Bind(IntPtr obj, byte[] bytes, UIntPtr length);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr SendMessageW(IntPtr window, uint msg, IntPtr arg, string text);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetWindowTextW(IntPtr window, System.Text.StringBuilder output, int size);
+
     private static void Replay(Manager manager) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
@@ -422,7 +430,10 @@ public static class ProbeCheck {
             ctx.Restrict = false;
             ctx.Types = new int[] { 57 };
             Check(test(sink, ptr, (UIntPtr)32, IntPtr.Zero, out int eaten) == 0 && eaten == 0, "stale code");
-            Console.WriteLine("P03.04B2c native routing + reject/retry + sensitive revocation OK");
+            var contents = new System.Text.StringBuilder(16);
+            Check(GetWindowTextW(ctx.Window, contents, 16) == 3 && contents.ToString() == "𡎚墨",
+                "hidden Edit contents");
+            Console.WriteLine("P03.04B2c hidden Edit + native routing + reject/retry + sensitive revocation OK");
         } finally {
             manager.Top = null;
             SetFocus(previous);

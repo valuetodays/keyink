@@ -77,3 +77,16 @@ fn long_phrases_check_missing_middle_and_use_last_character() {
     assert_eq!(preview[1], Choice::Missing);
     assert_eq!(preview[2], Choice::Missing);
 }
+
+#[test]
+fn snapshot_includes_base_and_new_keys_without_repeating_overrides() {
+    let ext = package("tech", "a\t键墨\t2\nb\t新增\t3");
+    let active = base().compile(&[Layer::new(&ext, 1)]).unwrap();
+    let snapshot = active.snapshot_v1().unwrap();
+    let rows: Vec<_> = snapshot.lines().collect();
+    assert_eq!(rows[0], "keyink-v1");
+    assert_eq!(rows[1], "a\t键墨\t甲");
+    assert!(rows.contains(&"b\t新增"));
+    assert!(rows.contains(&"xyde\t甲乙"));
+    assert_eq!(rows.len(), 9);
+}

@@ -72,3 +72,5 @@ Windows 两种构建逐轮注入模拟线程、文档和上下文，检查无顶
 管理端在激活前通过 KeyInkBindSnapshot 提供已验证的有序 UTF-8 数据，首行 keyink-v1，随后每行一个编码和一个或多个按顺序排列的候选，Tab 分隔，限制 8 MiB。拒绝重复键、同码重复词及坏行，失败保留原快照。接口仅用于同一 STA 持有的本 DLL 主处理器，尚无自动安装或启动加载。无快照时继续透传。
 
 标准 Edit 通过焦点、样式和范围预检后，使用五笔 Driver，五项一页，手动确认，顶字取当前页首项。暂只路由无修饰键，修饰组合和 Caps Lock 透传。焦点或上下文变化撤销旧组合。同步写会话在新 cookie 内重新检查原上下文与权限，通过 [InsertTextAtSelection](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinsertatselection-inserttextatselection) 提交 UTF-16。写入拒绝允许手动重选，权限丢失撤销组合。没有异步降级。此阶段用隐藏 Edit 窗口和模拟 TSF 文档测试，未接入候选窗口、系统注册和普通应用验收。
+
+[首轮 CI #88](https://github.com/valuetodays/keyink/actions/runs/52248375156) 合成提交通过，随后增加隐藏控件最终内容断言与管理端 Compiled::snapshot_v1 有序导出。导出仅供可信加载器在内存中传递，超限整份拒绝。测试宿主只对自身创建的隐藏控件应用插入并读回三个 UTF-16 码元，不记录内容。正式 DLL 不使用窗口消息模拟输入。
