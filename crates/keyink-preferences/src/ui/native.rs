@@ -49,6 +49,7 @@ unsafe extern "system" {
     fn DestroyWindow(window: Handle) -> i32;
     fn GetDlgItem(window: Handle, id: i32) -> Handle;
     fn ShowWindow(window: Handle, how: i32) -> i32;
+    fn GetDlgItemTextW(window: Handle, id: i32, value: *mut u16, count: i32) -> u32;
     fn SetDlgItemTextW(window: Handle, id: i32, value: *const u16) -> i32;
     fn SendDlgItemMessageW(window: Handle, id: i32, msg: u32, wp: usize, lp: isize) -> isize;
     #[cfg(test)]
@@ -87,6 +88,14 @@ unsafe extern "system" fn callback(hwnd: Handle, msg: u32, wp: usize, _: isize) 
     let id = match msg {
         0x110 => return 1, // WM_INITDIALOG
         0x10 => super::CANCEL,
+        WM_COMMAND if wp as u16 == super::SEARCH && wp >> 16 != 0x300 => return 0,
+        WM_COMMAND if wp as u16 == super::MENU && wp >> 16 != 1 => return 0,
+        WM_COMMAND
+            if matches!(wp as u16, super::FIFTH | super::SIZE | super::DIRECTION)
+                && wp >> 16 != 1 =>
+        {
+            return 0;
+        }
         WM_COMMAND => wp as u16,
         _ => return 0,
     };
@@ -109,6 +118,24 @@ impl Dialog {
             return None;
         }
         Some(Self(hwnd))
+    }
+
+    pub(super) fn handle(&self) -> Handle {
+        self.0
+    }
+
+    pub(super) fn query(&self) -> String {
+        let mut buffer = [0u16; 257];
+        // SAFETY: the buffer has room for 256 UTF-16 units and the terminator.
+        let n = unsafe { GetDlgItemTextW(self.0, super::SEARCH.into(), buffer.as_mut_ptr(), 257) };
+        String::from_utf16_lossy(&buffer[..n as usize])
+            .trim()
+            .to_ascii_lowercase()
+    }
+
+    pub(super) fn clear_menu(&self) {
+        // SAFETY: LB_RESETCONTENT has no pointer parameters.
+        unsafe { SendDlgItemMessageW(self.0, super::MENU.into(), 0x184, 0, 0) };
     }
 
     pub(super) fn show(&self) {
