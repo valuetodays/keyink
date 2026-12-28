@@ -1,0 +1,40 @@
+# P02 多词库与编译器
+
+2026-12-28 从 [PR #23](https://github.com/valuetodays/keyink/pull/23) 的 b7334be41943c78234c716bc15cfe881ad6044f0 开始。[离线 CI #61](https://github.com/valuetodays/keyink/actions/runs/52231767276) 和 [Main CI #62](https://github.com/valuetodays/keyink/actions/runs/52231904143) 各端 69/69，合成校验 6/6。[DICT 研究](04-dict-research.md) 给出基础数据及测量边界。
+
+| 编号 | 目标 | 验收 |
+| --- | --- | --- |
+| P02.01 | 源包版本及目录 | 验证身份、版本、固定文件、大小、字节摘要和不兼容格式 |
+| P02.02 | 自有 TSV 只读导入 | 错行定位、重复、重码、待取码，失败不返回残缺包 |
+| P02.03 | 词组自动取码 | 显式码优先，缺码、多解提示和重复预览 |
+| P02.04 | 多词库编译 | 来源集合、优先级、稳定排序和停用恢复 |
+| P02.05 | 版本切换 | 拒绝坏包、并发读、会话快照、回滚和持久发布 |
+| P02.06 | 整合回放 | 真实外置基础表与合成专业词库联合逐键验证 |
+
+## P02.01–02 源包 v1
+
+管理端 keyink-dict 使用 [TOML](https://toml.io/en/v1.0.0) 解析器和 RustCrypto SHA-256。keyink-core 不依赖管理端。只在用户明确选择的静止目录中读取两个固定文件。拒绝目录本身和文件为符号链接。上级路径由调用方信任，不支持并发替换目录。目录约定为 packages/<id>/<version>/，relative_dir 返回后两段。这里仅提供读取和预览，不创建安装目录或切换活动版本。
+
+manifest.toml 只允许以下七项。摘要替换为 entries.tsv 原始字节 SHA-256 的小写十六进制，包含 BOM 和换行。来源与许可是作者声明，摘要不能证明来源。
+
+```toml
+format_version = 1
+id = "test-tech"
+version = "1.2.3"
+schema = "wubi86"
+source = "synthetic"
+license = "Apache-2.0"
+entries_sha256 = "<替换为实际摘要>"
+```
+
+id 以小写 ASCII 字母开头，后续只允许小写字母、数字和连字符，最多 64 字节，排除 Windows 设备名。版本由三段不带前导零的 u32 十进制数组成。清单最多 16 KiB，词条文件最多 8 MiB、十万条。以下为 v1 工程限制，后续可按实测调整。
+
+entries.tsv 首行为固定列名，列间使用一个 Tab。两个文件均为 UTF-8，可带 BOM。支持 LF 和 CRLF。空编码表示等待取码，显式编码为 1–4 个 a–y。词条保留空格，不允许纯空白、控制字符或超过 256 个 Unicode 标量。权重为 1–20 位十进制 u64。此格式只用于自有词库，Rime 原表独立读取。
+
+```text
+code	text	weight
+abc	键墨	42
+	键墨输入法	10
+```
+
+Package::read 限量读取，Package::parse 对同一份内存字节验摘要和解析。错误只返回类别与从 1 开始的物理行号，0 表示包级错误。summary 按显式编码和原文统计重复行，按含多种词条的编码统计重码组，空编码单列。未执行候选排序或修改词库。

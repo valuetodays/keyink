@@ -20,7 +20,7 @@ if [[ -n "${EXPECTED_HOST:-}" ]]; then
         exit 1
     fi
 fi
-scope=(--package keyink-core --package keyink-input-probe)
+scope=(--package keyink-dict --package keyink-core --package keyink-input-probe)
 if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
     scope=(--workspace)
     export CARGO_TARGET_DIR="target"
