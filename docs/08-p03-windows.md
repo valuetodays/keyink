@@ -203,3 +203,5 @@ scripts/test-probe.ps1 在临时目录使用 Debug 和 Release 原生 DLL，省�
 [CI #123](https://github.com/valuetodays/keyink/actions/runs/52264596707) 两平台在 replay 摘要写入的格式检查处停止，已按 rustfmt 输出调整，未计作功能通过。
 
 [CI #124](https://github.com/valuetodays/keyink/actions/runs/52264746683) Rust 测试通过，Windows 回放宿主局部变量重名导致 CS0136，重命名后重跑，并补充超限文件场景。
+
+[专项 CI #125](https://github.com/valuetodays/keyink/actions/runs/52264992740) 完整扩展快照自动上屏通过。[专项 CI #126](https://github.com/valuetodays/keyink/actions/runs/52265370929) 提交 fd08b8185971f56f6dbd345105079c3841502fde，Debug 和 Release 均跳过 KeyInkBindSnapshot，等待就绪后通过正式 DLL 按键入口输入 qvlf，扩展版得到键墨，截断或移除扩展快照后分别重建处理器，两次均得到急转。合成回放另测摘要损坏、缺失、重复编码及超限。沿用原手工绑定回归的 99,054 编码，六轮共 444 次提交读回一致。原表摘要不变，专项下载步骤已移除。测试宿主等待就绪，不代表用户首键零延迟。
