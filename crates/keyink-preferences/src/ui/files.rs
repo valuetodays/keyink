@@ -102,12 +102,16 @@ impl Editor<'_> {
         let draft = Settings::read(path).map_err(|_| "导入失败，请检查文件和配置格式。")?;
         self.populate(draft);
         self.refresh()?;
-        self.dialog.text(super::STATUS, "已导入草稿。保存后生效，取消可放弃。");
+        self.dialog
+            .text(super::STATUS, "已导入草稿。保存后生效，取消可放弃。");
         Ok(())
     }
 
     pub(super) fn export(&self, path: &Path) -> Result<()> {
-        if path.to_string_lossy().eq_ignore_ascii_case(&self.path.to_string_lossy()) {
+        if path
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&self.path.to_string_lossy())
+        {
             return Err("请另选备份文件，当前配置只能通过保存更新。");
         }
         let json = self.read()?.json()?;
@@ -115,7 +119,8 @@ impl Editor<'_> {
         out.write_all(json.as_bytes())
             .and_then(|_| out.sync_all())
             .map_err(|_| "导出失败，目标文件可能不完整。")?;
-        self.dialog.text(super::STATUS, "已导出当前草稿，未更改用户设置。");
+        self.dialog
+            .text(super::STATUS, "已导出当前草稿，未更改用户设置。");
         Ok(())
     }
 }

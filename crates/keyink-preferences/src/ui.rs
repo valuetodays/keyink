@@ -175,7 +175,15 @@ impl<'a> Editor<'a> {
                     if previous == Some(id) {
                         next = self.hits.len();
                     }
-                    if !self.dialog.add(MENU, label) {
+                    let short = match id {
+                        UNIQUE => "唯一自动上屏",
+                        REMEMBER => "记忆中英文",
+                        DOT => "数字后点号",
+                        SHIFT => "Shift 切换",
+                        PERIOD => "Ctrl + 句点",
+                        _ => label,
+                    };
+                    if !self.dialog.add(MENU, short) {
                         return Err(FAILED);
                     }
                     self.hits.push(id);

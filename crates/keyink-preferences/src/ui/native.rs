@@ -90,6 +90,12 @@ unsafe extern "system" fn callback(hwnd: Handle, msg: u32, wp: usize, _: isize) 
         0x10 => super::CANCEL,
         WM_COMMAND if wp as u16 == super::SEARCH && wp >> 16 != 0x300 => return 0,
         WM_COMMAND if wp as u16 == super::MENU && wp >> 16 != 1 => return 0,
+        WM_COMMAND
+            if matches!(wp as u16, super::FIFTH | super::SIZE | super::DIRECTION)
+                && wp >> 16 != 1 =>
+        {
+            return 0;
+        }
         WM_COMMAND => wp as u16,
         _ => return 0,
     };
@@ -122,7 +128,9 @@ impl Dialog {
         let mut buffer = [0u16; 257];
         // SAFETY: the buffer has room for 256 UTF-16 units and the terminator.
         let n = unsafe { GetDlgItemTextW(self.0, super::SEARCH.into(), buffer.as_mut_ptr(), 257) };
-        String::from_utf16_lossy(&buffer[..n as usize]).trim().to_ascii_lowercase()
+        String::from_utf16_lossy(&buffer[..n as usize])
+            .trim()
+            .to_ascii_lowercase()
     }
 
     pub(super) fn clear_menu(&self) {
