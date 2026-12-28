@@ -80,7 +80,7 @@ fn classify(values: &[i32]) -> Access {
 
 // SAFETY: TSF supplies a live context and a read cookie valid only here.
 // Successful COM outputs transfer one reference. Read the property only.
-unsafe fn read(ctx: This, cookie: u32) -> Option<Access> {
+pub(super) unsafe fn read(ctx: This, cookie: u32) -> Option<Access> {
     let api = unsafe { &*table::<Context>(ctx) };
     let mut selection = Selection {
         range: ptr::null_mut(),
@@ -141,6 +141,7 @@ struct Request {
     refs: AtomicU32,
     context: AtomicPtr<Object>,
     result: AtomicU32,
+    write: AtomicPtr<Write>,
 }
 
 static API: EditApi = EditApi {
@@ -200,6 +201,13 @@ unsafe extern "system" fn run(this: This, cookie: u32) -> i32 {
     if ctx.is_null() {
         return E_UNEXPECTED;
     }
+    let write = request.write.swap(ptr::null_mut(), Ordering::AcqRel);
+    if !write.is_null() {
+        // SAFETY: synchronous callback on the calling STA, payload detached once.
+        let result = unsafe { apply(ctx, cookie, &*write) };
+        request.result.store(result, Ordering::Release);
+        return S_OK;
+    }
     let access = unsafe { read(ctx, cookie) };
     let code = match access {
         Some(Access::Editable) => 1,
@@ -212,12 +220,17 @@ unsafe extern "system" fn run(this: This, cookie: u32) -> i32 {
 
 // SAFETY: same STA. TF_ES_SYNC | TF_ES_READ borrows ctx through this call.
 // Detach before returning even if the host retains an extra callback reference.
-pub(super) unsafe fn check(ctx: This, client: u32) -> Access {
+unsafe fn invoke(ctx: This, client: u32, write: *mut Write) -> u32 {
+    let mut flags = 3;
+    if !write.is_null() {
+        flags = 7;
+    }
     let request = Box::new(Request {
         api: &API,
         refs: AtomicU32::new(1),
         context: AtomicPtr::new(ctx),
         result: AtomicU32::new(0),
+        write: AtomicPtr::new(write),
     });
     {
         let mut module = state();
@@ -226,15 +239,88 @@ pub(super) unsafe fn check(ctx: This, client: u32) -> Access {
     let raw = Box::into_raw(request);
     let mut session = E_UNEXPECTED;
     let get = unsafe { (*table::<Context>(ctx)).request };
-    let hr = unsafe { get(ctx, client, raw.cast(), 3, &mut session) };
+    let hr = unsafe { get(ctx, client, raw.cast(), flags, &mut session) };
     let request = unsafe { &*raw };
     request.context.store(ptr::null_mut(), Ordering::Release);
+    request.write.store(ptr::null_mut(), Ordering::Release);
     let result = request.result.load(Ordering::Acquire);
     unsafe { free(raw.cast()) };
-    match (hr, session, result) {
-        (S_OK, S_OK, 1) => Access::Editable,
-        (S_OK, S_OK, 2) => Access::Sensitive,
+    // A completed insert must not be retried even on inconsistent outer status.
+    if result == 3 || result == 4 || (hr == S_OK && session == S_OK) {
+        return result;
+    }
+    0
+}
+
+pub(super) unsafe fn check(ctx: This, client: u32) -> Access {
+    match unsafe { invoke(ctx, client, ptr::null_mut()) } {
+        1 => Access::Editable,
+        2 => Access::Sensitive,
         _ => Access::Unknown,
+    }
+}
+
+const INSERT: Guid = Guid(
+    0x55ce_16ba,
+    0x3014,
+    0x41c1,
+    [0x9c, 0xeb, 0xfa, 0xde, 0x14, 0x46, 0xac, 0x6c],
+);
+
+#[repr(C)]
+struct InsertApi {
+    base: UnknownTable,
+    insert: unsafe extern "system" fn(This, u32, u32, *const u16, i32, Output) -> i32,
+}
+
+struct Write {
+    keys: *const Keys,
+    epoch: u32,
+    units: *const u16,
+    len: i32,
+}
+
+// SAFETY: keys and UTF-16 buffer are borrowed until synchronous return only.
+// Recheck the original context and scope under the actual write cookie.
+unsafe fn apply(ctx: This, cookie: u32, write: &Write) -> u32 {
+    let keys = unsafe { &*write.keys };
+    let Ok(target) = (unsafe { Owned::get(ctx, &INSERT) }) else {
+        return 0;
+    };
+    let manager = keys.manager.load(Ordering::Acquire);
+    if manager.is_null() || keys.epoch.load(Ordering::Acquire) != write.epoch {
+        return 0;
+    }
+    let access = unsafe { inspect(keys, manager, ctx, 0, Some(cookie)) };
+    if access != Some(Access::Editable) || keys.epoch.load(Ordering::Acquire) != write.epoch {
+        return 0;
+    }
+    let call = unsafe { (*table::<InsertApi>(target.0)).insert };
+    let hr = unsafe { call(target.0, cookie, 1, write.units, write.len, ptr::null_mut()) };
+    if hr == S_OK {
+        return 3;
+    }
+    4
+}
+
+// None revokes the composition. Only a definite writer rejection permits retry.
+pub(in crate::keys) unsafe fn insert(
+    keys: &Keys,
+    ctx: This,
+    client: u32,
+    units: &[u16],
+    len: i32,
+) -> Option<bool> {
+    let mut payload = Write {
+        keys,
+        epoch: keys.epoch.load(Ordering::Acquire),
+        units: units.as_ptr(),
+        len,
+    };
+    match unsafe { invoke(ctx, client, &mut payload) } {
+        3 => Some(true),
+        4 => Some(false),
+        _ => None,
     }
 }
 

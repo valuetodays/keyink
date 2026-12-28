@@ -277,3 +277,30 @@ pub unsafe extern "system" fn DllGetClassObject(
     unsafe { out.write(allocate(ptr::addr_of!(FACTORY_TABLE).cast())) };
     S_OK
 }
+
+/// Bind an ordered, prevalidated snapshot before activation on the owning STA.
+///
+/// # Safety
+/// processor must be this module's live primary processor interface. The caller
+/// holds its reference and a readable, immutable buffer for this entire call.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn KeyInkBindSnapshot(
+    processor: *mut c_void,
+    bytes: *const u8,
+    len: usize,
+) -> i32 {
+    if processor.is_null() || bytes.is_null() {
+        return E_POINTER;
+    }
+    if len == 0 || len > 8 * 1024 * 1024 {
+        return E_INVALIDARG;
+    }
+    // SAFETY: primary interface and buffer validity are caller obligations.
+    let obj = unsafe { &*processor.cast::<Object>() };
+    if !ptr::eq(obj.table, &INSTANCE_TABLE.base) || obj.client.load(Ordering::Acquire) != 0 {
+        return E_UNEXPECTED;
+    }
+    let data = unsafe { std::slice::from_raw_parts(bytes, len) };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| obj.keys.bind(data)))
+        .unwrap_or(E_UNEXPECTED)
+}

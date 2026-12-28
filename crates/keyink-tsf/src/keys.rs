@@ -1,5 +1,6 @@
 //! STA only. The owner is pinned by the advised sink until unsubscription.
 mod context;
+mod engine;
 
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicPtr};
@@ -34,7 +35,7 @@ pub(super) static TABLE: SinkTable = SinkTable {
         release: sink_release,
     },
     focus,
-    test_down: inspect,
+    test_down: predict,
     test_up: pass,
     down: inspect,
     up: pass,
@@ -93,6 +94,28 @@ pub(super) struct Keys {
     changing: AtomicBool,
     inspecting: AtomicBool,
     epoch: AtomicU32,
+    engine: std::cell::Cell<Option<engine::Engine>>,
+}
+
+impl Keys {
+    fn invalidate(&self) {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        if let Some(mut engine) = self.engine.take() {
+            engine.reset();
+            self.engine.set(Some(engine));
+        }
+    }
+
+    pub(super) fn bind(&self, bytes: &[u8]) -> i32 {
+        if self.changing.load(Ordering::Acquire) || self.inspecting.load(Ordering::Acquire) {
+            return E_UNEXPECTED;
+        }
+        let Some(engine) = engine::Engine::parse(bytes) else {
+            return E_INVALIDARG;
+        };
+        self.engine.set(Some(engine));
+        S_OK
+    }
 }
 
 // Called with the processor and manager borrowed for this STA invocation.
@@ -130,7 +153,7 @@ pub(super) unsafe fn stop(this: This) -> i32 {
     if keys.changing.swap(true, Ordering::AcqRel) {
         return E_UNEXPECTED;
     }
-    keys.epoch.fetch_add(1, Ordering::AcqRel);
+    keys.invalidate();
     let manager = keys.manager.load(Ordering::Acquire);
     let client = obj.client.load(Ordering::Acquire);
     keys.focused.store(false, Ordering::Release);
@@ -150,19 +173,31 @@ pub(super) unsafe fn stop(this: This) -> i32 {
 
 unsafe extern "system" fn focus(sink: This, foreground: i32) -> i32 {
     let keys = unsafe { &(*owner(sink)).keys };
-    keys.epoch.fetch_add(1, Ordering::AcqRel);
+    keys.invalidate();
     keys.focused.store(foreground != 0, Ordering::Release);
     S_OK
 }
 
 // SAFETY: TSF borrows both interfaces for this callback. Guard reentry
 // without holding a mutex during host calls. No input or HWND is retained.
-unsafe extern "system" fn inspect(s: This, ctx: This, _: usize, _: isize, e: *mut i32) -> i32 {
+unsafe extern "system" fn predict(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
+    unsafe { route(s, c, k, e, true) }
+}
+
+unsafe extern "system" fn inspect(s: This, c: This, k: usize, _: isize, e: *mut i32) -> i32 {
+    unsafe { route(s, c, k, e, false) }
+}
+
+unsafe fn route(s: This, ctx: This, vk: usize, e: *mut i32, test: bool) -> i32 {
     let hr = unsafe { pass(s, ctx, 0, 0, e) };
-    if hr != S_OK || ctx.is_null() {
+    if hr != S_OK {
         return hr;
     }
     let keys = unsafe { &(*owner(s)).keys };
+    if ctx.is_null() {
+        keys.invalidate();
+        return S_OK;
+    }
     let manager = keys.manager.load(Ordering::Acquire);
     if manager.is_null()
         || !keys.focused.load(Ordering::Acquire)
@@ -171,14 +206,35 @@ unsafe extern "system" fn inspect(s: This, ctx: This, _: usize, _: isize, e: *mu
     {
         return S_OK;
     }
-    // Access is only a preflight. Do not consume a key before write support.
     let client = unsafe { (*owner(s)).client.load(Ordering::Acquire) };
-    let _ = unsafe { context::inspect(keys, manager, ctx, client) };
+    let epoch = keys.epoch.load(Ordering::Acquire);
+    let action = std::panic::AssertUnwindSafe(|| {
+        let mut engine = keys.engine.take();
+        let access = unsafe { context::inspect(keys, manager, ctx, client, None) };
+        let mut consumed = false;
+        if let Some(input) = &mut engine {
+            if access == Some(keyink_windows::Access::Editable)
+                && epoch == keys.epoch.load(Ordering::Acquire)
+            {
+                consumed = unsafe { input.dispatch(keys, ctx, client, vk, test) };
+            } else {
+                input.reset();
+            }
+            if epoch != keys.epoch.load(Ordering::Acquire) {
+                input.reset();
+            }
+        }
+        keys.engine.set(engine);
+        consumed
+    });
+    if std::panic::catch_unwind(action).unwrap_or(false) {
+        unsafe { e.write(1) };
+    }
     keys.inspecting.store(false, Ordering::Release);
     S_OK
 }
 
-// Until document access is verified, decline every event without reading it.
+// Default to pass-through before evaluating the current context.
 // SAFETY: TSF supplies a writable BOOL for this invocation only.
 unsafe extern "system" fn pass(_: This, _: This, _: usize, _: isize, e: *mut i32) -> i32 {
     if e.is_null() {

@@ -70,6 +70,33 @@ impl Snapshot for Compiled {
 }
 
 impl Compiled {
+    /// Ordered transfer buffer for a trusted loader. Never log its contents.
+    /// None means the complete dictionary cannot fit the v1 limits.
+    pub fn snapshot_v1(&self) -> Option<String> {
+        let base = self.base.dictionary.entries().map(|(code, _)| code);
+        let extra = self.groups.keys().map(String::as_str);
+        let codes: BTreeSet<_> = base.chain(extra).collect();
+        let mut data = String::from("keyink-v1\n");
+        for code in codes {
+            data.push_str(code);
+            for item in self.lookup(code) {
+                if item.chars().count() > 256
+                    || item.trim().is_empty()
+                    || item.chars().any(char::is_control)
+                {
+                    return None;
+                }
+                data.push('\t');
+                data.push_str(item);
+                if data.len() >= 8 * 1024 * 1024 {
+                    return None;
+                }
+            }
+            data.push('\n');
+        }
+        Some(data)
+    }
+
     pub fn origins(&self, code: &str, text: &str) -> Vec<&str> {
         if let Some(group) = self.groups.get(code) {
             return group
