@@ -63,3 +63,5 @@ Linux 适配候选为 [Fcitx 5](https://fcitx-im.org/wiki/Develop_an_simple_inpu
 [设置 v2](09-p04-settings.md) 统一采用 UTF-8 JSON。键名为稳定的菜单标识与 lowerCamelCase 选项名，以点号分隔。显示文案可本地化。读入时兼容 v1，写出时仅使用 v2。设置工具和平台适配共用强类型校验。不要把偏好放入词库包、生成快照或安装目录。输入处理器只在后台建立会话配置，按键回调不读写配置文件。运行中的语言和标点状态与用户保存的默认值分离。
 
 P04.03B 使用独立的 Rust 可执行程序 keyink-preferences 和 Windows 标准对话框控件。FFI 仅用于窗口创建、控件操作、消息循环、系统目录和文件选择对话框。窗口线程持有编辑草稿，回调仅传递整数命令。与 CLI 共用 keyink-windows 的 Settings 类型和读写路径，不在 TSF DLL 中初始化设置界面。
+
+P04.04 将 Windows 位图绘制、圆角区域和窗口所有权提取到 keyink-render。TSF 使用无焦点弹窗，设置工具在自己的子窗口中显示固定样本。二者共用渲染和布局，无需在编辑器中装入输入法 DLL。读配置和校验沿用原路径。

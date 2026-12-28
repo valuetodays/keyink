@@ -68,6 +68,66 @@
         "horizontal",
         "vertical"
       ]
+    },
+    "appearance.fontFamily": {
+      "type": "string",
+      "description": "候选窗外观 · 字体",
+      "default": "Microsoft YaHei UI",
+      "enum": [
+        "Microsoft YaHei UI",
+        "SimSun",
+        "KaiTi",
+        "SimHei"
+      ]
+    },
+    "appearance.fontSize": {
+      "type": "integer",
+      "description": "候选窗外观 · 字号",
+      "default": 16,
+      "minimum": 12,
+      "maximum": 28
+    },
+    "appearance.theme": {
+      "type": "string",
+      "description": "候选窗外观 · 主题",
+      "default": "system",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ]
+    },
+    "appearance.backgroundColor": {
+      "type": "string",
+      "description": "候选窗外观 · 背景色",
+      "default": "auto",
+      "pattern": "^(auto|#[0-9a-fA-F]{6})$"
+    },
+    "appearance.textColor": {
+      "type": "string",
+      "description": "候选窗外观 · 文字色",
+      "default": "auto",
+      "pattern": "^(auto|#[0-9a-fA-F]{6})$"
+    },
+    "appearance.highlightColor": {
+      "type": "string",
+      "description": "候选窗外观 · 高亮色",
+      "default": "auto",
+      "pattern": "^(auto|#[0-9a-fA-F]{6})$"
+    },
+    "appearance.borderRadius": {
+      "type": "integer",
+      "description": "候选窗外观 · 圆角",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 16
+    },
+    "appearance.padding": {
+      "type": "integer",
+      "description": "候选窗外观 · 内边距",
+      "default": 6,
+      "minimum": 0,
+      "maximum": 16
     }
   }
 }

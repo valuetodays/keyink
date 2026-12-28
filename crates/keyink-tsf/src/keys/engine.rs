@@ -164,9 +164,8 @@ impl Engine {
             return;
         }
         if let Some(pos) = layout {
-            let horizontal = self.settings.orientation == Orientation::Horizontal;
             self.popup =
-                crate::popup::Popup::refresh(previous, &panel, pos.rect, pos.dpi, horizontal);
+                crate::popup::Popup::refresh(previous, &panel, pos.rect, pos.dpi, &self.settings);
         } else if !release {
             self.retry = Some(vk);
         }

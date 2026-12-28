@@ -105,6 +105,15 @@ version = "0.1.0-dev"
 name = "keyink-preferences"
 version = "0.1.0-dev"
 dependencies = [
+ "keyink-render",
+ "keyink-windows",
+]
+
+[[package]]
+name = "keyink-render"
+version = "0.1.0-dev"
+dependencies = [
+ "keyink-core",
  "keyink-windows",
 ]
 
@@ -113,6 +122,7 @@ name = "keyink-tsf"
 version = "0.1.0-dev"
 dependencies = [
  "keyink-core",
+ "keyink-render",
  "keyink-windows",
  "sha2",
 ]

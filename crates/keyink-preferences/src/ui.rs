@@ -4,7 +4,9 @@ mod template;
 #[cfg(test)]
 mod tests;
 
-use keyink_windows::settings::{FifthKey, Orientation, Settings, user_path};
+use keyink_windows::settings::{
+    Color, FifthKey, FontFamily, Orientation, Settings, Theme, user_path,
+};
 use native::Dialog;
 use std::path::Path;
 
@@ -34,6 +36,32 @@ const PERIOD: u16 = 301;
 const SIZE: u16 = 400;
 const DIRECTION: u16 = 401;
 
+const FONT: u16 = 500;
+const POINTS: u16 = 501;
+const THEME: u16 = 502;
+const BG: u16 = 600;
+const FG: u16 = 601;
+const ACCENT: u16 = 602;
+const RADIUS: u16 = 700;
+const PAD: u16 = 701;
+const PREVIEW: u16 = 18;
+const BAD_COLOR: &str = "颜色请输入 auto 或 #RRGGBB，如 #2458A6。";
+
+fn color_index(color: Color) -> usize {
+    match color {
+        Color::Auto => 0,
+        Color::Rgb(rgb) => rgb as usize + 1,
+    }
+}
+
+fn color(value: usize) -> Result<Color> {
+    match value {
+        0 => Ok(Color::Auto),
+        1..=0x1000000 => Ok(Color::Rgb((value - 1) as u32)),
+        _ => Err(BAD_COLOR),
+    }
+}
+
 const OPTIONS: &[(u16, &str, &str)] = &[
     (UNIQUE, "四码唯一自动上屏", "input.autoCommitUnique"),
     (REMEMBER, "按应用记忆中英文", "input.rememberLanguagePerApp"),
@@ -44,6 +72,14 @@ const OPTIONS: &[(u16, &str, &str)] = &[
     (PERIOD, "Ctrl + 句点切换标点", "shortcuts.ctrlPeriod"),
     (SIZE, "每页候选数", "candidate.pageSize"),
     (DIRECTION, "排列方向", "candidate.orientation"),
+    (FONT, "字体", "appearance.fontFamily"),
+    (POINTS, "字号", "appearance.fontSize"),
+    (THEME, "主题", "appearance.theme"),
+    (BG, "背景色", "appearance.backgroundColor"),
+    (FG, "文字色", "appearance.textColor"),
+    (ACCENT, "高亮色", "appearance.highlightColor"),
+    (RADIUS, "圆角", "appearance.borderRadius"),
+    (PAD, "内边距", "appearance.padding"),
 ];
 
 fn row(id: u16) -> u16 {
@@ -64,6 +100,14 @@ fn index(s: Settings, id: u16) -> usize {
         PERIOD => s.ctrl_period.into(),
         SIZE => usize::from(s.page_size - 1),
         DIRECTION => (s.orientation == Orientation::Vertical).into(),
+        FONT => s.font_family as usize,
+        POINTS => usize::from(s.font_size - 12),
+        THEME => s.theme as usize,
+        BG => color_index(s.background),
+        FG => color_index(s.text),
+        ACCENT => color_index(s.highlight),
+        RADIUS => s.radius.into(),
+        PAD => s.padding.into(),
         FIFTH => match s.fifth_key {
             FifthKey::Visible => 0,
             FifthKey::First => 1,
@@ -73,7 +117,7 @@ fn index(s: Settings, id: u16) -> usize {
     }
 }
 
-const PAGES: [(&str, &str, &str); 4] = [
+const PAGES: [(&str, &str, &str); 7] = [
     (
         "输入",
         "input",
@@ -94,12 +138,28 @@ const PAGES: [(&str, &str, &str); 4] = [
         "candidate",
         "每页最多显示 9 项。可按对应数字键选词。",
     ),
+    (
+        "外观 · 字体",
+        "appearance",
+        "字号为 96 DPI 下的像素值。下方为示例预览，空间不足时缩小。",
+    ),
+    (
+        "外观 · 颜色",
+        "appearance",
+        "输入 auto 跟随主题，或 #RRGGBB 自定义颜色。",
+    ),
+    (
+        "外观 · 布局",
+        "appearance",
+        "圆角和内边距随 DPI 缩放，0 表示不使用圆角或垂直留白。",
+    ),
 ];
 const INVALID: &str = "无法读取配置，请检查 settings.json。原文件已保留。";
 const FAILED: &str = "无法创建设置窗口。";
 type Result<T> = std::result::Result<T, &'static str>;
 
 struct Editor<'a> {
+    preview: std::cell::RefCell<Option<keyink_render::Popup>>,
     dialog: Dialog,
     path: &'a Path,
     original: Settings,
@@ -117,6 +177,7 @@ impl<'a> Editor<'a> {
             ),
             (SIZE, &["1", "2", "3", "4", "5", "6", "7", "8", "9"]),
             (DIRECTION, &["横排", "竖排"]),
+            (THEME, &["系统配色", "浅色", "深色"]),
         ] {
             for label in labels {
                 if !dialog.add(id, label) {
@@ -124,7 +185,20 @@ impl<'a> Editor<'a> {
                 }
             }
         }
+        for font in FontFamily::ALL {
+            if !dialog.add(FONT, font.name()) {
+                return Err(FAILED);
+            }
+        }
+        for (id, offset) in [(POINTS, 12), (RADIUS, 0), (PAD, 0)] {
+            for n in 0..=16 {
+                if !dialog.add(id, &(n + offset).to_string()) {
+                    return Err(FAILED);
+                }
+            }
+        }
         let mut editor = Self {
+            preview: std::cell::RefCell::new(None),
             dialog,
             path,
             original,
@@ -139,10 +213,21 @@ impl<'a> Editor<'a> {
     }
 
     fn set(&self, id: u16, index: usize) {
+        if matches!(id, BG..=ACCENT) {
+            if let Ok(value) = color(index) {
+                self.dialog.text(id, &String::from(value));
+            }
+            return;
+        }
         self.dialog.selection(id, Some(index));
     }
 
     fn get(&self, id: u16) -> usize {
+        if matches!(id, BG..=ACCENT) {
+            return Color::try_from(self.dialog.value(id))
+                .map(color_index)
+                .unwrap_or(usize::MAX);
+        }
         self.dialog.selection(id, None)
     }
 
@@ -159,7 +244,9 @@ impl<'a> Editor<'a> {
                     return Err(FAILED);
                 }
             }
-            next = previous.map(category).unwrap_or_else(|| selected.min(3));
+            next = previous
+                .map(category)
+                .unwrap_or_else(|| selected.min(PAGES.len() - 1));
             if selected == usize::MAX {
                 next = 0;
             }
@@ -218,7 +305,7 @@ impl<'a> Editor<'a> {
             for control in [id, id + ONE, id + MARK] {
                 self.dialog.visible(control, visible);
             }
-            if matches!(id, SIZE | DIRECTION | FIFTH) {
+            if matches!(id, SIZE | DIRECTION | FIFTH | FONT..=THEME | BG..=ACCENT | RADIUS..=PAD) {
                 self.dialog.visible(id + LABEL_OFFSET, visible);
             }
             let current = self.get(id);
@@ -231,12 +318,32 @@ impl<'a> Editor<'a> {
         }
         self.dialog.text(TITLE, &title);
         self.dialog.text(HINT, hint);
+        match self.read() {
+            Ok(draft) => {
+                let sample = self.dialog.preview(&draft);
+                if sample.is_none() {
+                    self.dialog.text(HINT, "当前可用空间不足，无法预览。");
+                }
+                self.preview.replace(sample);
+            }
+            Err(message) => {
+                self.preview.replace(None);
+                self.dialog.text(HINT, message);
+            }
+        }
         Ok(())
     }
 
     fn populate(&self, s: Settings) {
         for &(id, _, _) in OPTIONS {
             self.set(id, index(s, id));
+        }
+    }
+
+    fn dimension(&self, id: u16) -> Result<u8> {
+        match self.get(id) {
+            value @ 0..=16 => Ok(value as u8),
+            _ => Err(FAILED),
         }
     }
 
@@ -263,6 +370,16 @@ impl<'a> Editor<'a> {
                 2 => FifthKey::Wait,
                 _ => return Err(FAILED),
             },
+            font_family: *FontFamily::ALL.get(self.get(FONT)).ok_or(FAILED)?,
+            font_size: 12 + self.dimension(POINTS)?,
+            theme: *[Theme::System, Theme::Light, Theme::Dark]
+                .get(self.get(THEME))
+                .ok_or(FAILED)?,
+            background: color(self.get(BG))?,
+            text: color(self.get(FG))?,
+            highlight: color(self.get(ACCENT))?,
+            radius: self.dimension(RADIUS)?,
+            padding: self.dimension(PAD)?,
             ..Settings::default()
         })
     }
