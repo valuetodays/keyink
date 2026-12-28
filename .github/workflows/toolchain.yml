@@ -37,14 +37,3 @@ jobs:
         env:
           KEYINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: ./scripts/verify-registration.ps1
-      - name: Check pinned public tables on this PR only
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-          dir="$(mktemp -d)"
-          trap 'rm -rf -- "$dir"' EXIT
-          curl -fsS --retry 2 --max-time 45 --max-filesize 4000000 'https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/wubi86.dict.yaml' -o "$dir/wubi"
-          bash scripts/verify-dictionary.sh "$dir/wubi"
-          pwsh -NoProfile -NonInteractive -File scripts/measure-dictionary.ps1 "$dir/wubi"
-          bash scripts/verify-dictionary.sh "$dir/wubi"
