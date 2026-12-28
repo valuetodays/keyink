@@ -118,7 +118,10 @@ fn english_passes_keys_and_enter_preserves_raw_code() {
 fn punctuation_and_empty_code_correction() {
     let (mut b, f) = ready();
     b.press(&f, Key::Virtual(66));
-    assert!(matches!(b.press(&f, Key::Mark(',')), Outcome::Unresolved(_)));
+    assert!(matches!(
+        b.press(&f, Key::Mark(',')),
+        Outcome::Unresolved(_)
+    ));
     assert_eq!(b.view(&f).unwrap().code, "b");
     b.press(&f, Key::Virtual(8));
     b.press(&f, Key::Virtual(65));
