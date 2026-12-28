@@ -541,7 +541,18 @@ public static class ProbeCheck {
             ctx.CompleteWrite();
             Check(ctx.Writes == 3 && GetWindowTextW(ctx.Window, contents, 16) == 6
                 && contents.ToString() == "𡎚墨𡎚墨", "deferred readback");
-            Console.WriteLine("P03.04B3 queue/refuse/focus/scope/context/drop/duplicate/readback OK");
+            Press(65);
+            Press(32);
+            Check(ctx.Retained != IntPtr.Zero && ctx.Writes == 3, "first pending");
+            Press(65);
+            ctx.CompleteWrite();
+            Check(ctx.Writes == 3, "superseded by new input");
+            Press(50);
+            Check(ctx.Retained != IntPtr.Zero && ctx.Writes == 3, "second candidate queued");
+            ctx.CompleteWrite();
+            Check(ctx.Writes == 4 && GetWindowTextW(ctx.Window, contents, 16) == 7
+                && contents.ToString() == "𡎚墨𡎚墨乙", "new composition survived");
+            Console.WriteLine("P03.04B3 queue/refuse/focus/scope/context/drop/duplicate/new-key/number/readback OK");
             Console.WriteLine("P03.04B2c hidden Edit + native routing + reject/retry + sensitive revocation OK");
         } finally {
             manager.Top = null;
