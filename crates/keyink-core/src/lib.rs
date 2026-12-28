@@ -1,6 +1,7 @@
 //! Portable KeyInk core. The engineering baseline has no platform dependencies.
 
 pub mod composition;
+pub mod dictionary;
 pub mod rime;
 pub mod routing;
 pub mod session;
