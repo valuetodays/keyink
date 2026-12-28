@@ -82,6 +82,7 @@ struct Object {
     client: AtomicU32,
     sink: &'static keys::SinkTable,
     keys: keys::Keys,
+    edit: keys::edit::Pending,
 }
 
 #[derive(Default)]
@@ -119,6 +120,7 @@ fn allocate(table: *const UnknownTable) -> *mut c_void {
         client: AtomicU32::new(0),
         sink: &keys::TABLE,
         keys: keys::Keys::default(),
+        edit: keys::edit::Pending::default(),
     });
     state().objects += 1;
     Box::into_raw(object).cast()

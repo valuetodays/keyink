@@ -185,15 +185,42 @@ struct Registration {
 
 // SDK-typed synthetic document. No OS keyboard events or user text.
 constexpr GUID marker{0x441234c1, 0xa597, 0x45d0, {0x98,0x22,0x11,0x35,0xaa,0x4c,0x14,0x5f}};
-class Document final : public ITfContext {
+class Document final : public ITfContext, public ITfInsertAtSelection {
 public:
     ULONG refs = 1;
     bool allowed = true;
+    enum class Mode { Normal, Deny, Refuse, Duplicate, Late, LoseFocus };
+    Mode mode = Mode::Normal;
+    ComPtr<ITfEditSession> delayed;
+    ITfKeyEventSink* events = nullptr;
+    unsigned requests = 0, writes = 0;
+    wchar_t value = 0;
+    static constexpr TfEditCookie cookie = 314;
+    HRESULT STDMETHODCALLTYPE InsertTextAtSelection(TfEditCookie ec, DWORD flags,
+            const WCHAR* text, LONG count, ITfRange** range) override {
+        if (ec != cookie || flags != TF_IAS_NOQUERY || !text || count != 1 || range) {
+            return E_INVALIDARG;
+        }
+        if (mode == Mode::Refuse) {
+            return E_ACCESSDENIED;
+        }
+        value = *text;
+        ++writes;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE InsertEmbeddedAtSelection(TfEditCookie, DWORD, IDataObject*, ITfRange**) override {
+        return E_NOTIMPL;
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
         if (!out) {
             return E_POINTER;
         }
         *out = nullptr;
+        if (id == __uuidof(ITfInsertAtSelection)) {
+            *out = static_cast<ITfInsertAtSelection*>(this);
+            AddRef();
+            return S_OK;
+        }
         if (id == IID_IUnknown || id == __uuidof(ITfContext) || (allowed && id == marker)) {
             *out = static_cast<ITfContext*>(this);
             AddRef();
@@ -203,7 +230,35 @@ public:
     }
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
     ULONG STDMETHODCALLTYPE Release() override { return --refs; }
-    HRESULT STDMETHODCALLTYPE RequestEditSession(TfClientId, ITfEditSession*, DWORD, HRESULT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE RequestEditSession(TfClientId id, ITfEditSession* edit,
+            DWORD flags, HRESULT* result) override {
+        if (!id || !edit || !result || flags != (TF_ES_SYNC | TF_ES_READWRITE)) {
+            return E_INVALIDARG;
+        }
+        ++requests;
+        *result = E_FAIL;
+        if (mode == Mode::Deny) {
+            return E_ACCESSDENIED;
+        }
+        if (mode == Mode::Late) {
+            delayed = edit;
+            *result = TF_E_SYNCHRONOUS;
+            return S_OK;
+        }
+        if (mode == Mode::LoseFocus) {
+            events->OnSetFocus(FALSE);
+        }
+        ComPtr<ITfEditSession> held;
+        HRESULT hr = edit->QueryInterface(IID_PPV_ARGS(&held));
+        if (FAILED(hr)) {
+            return hr;
+        }
+        *result = held->DoEditSession(cookie);
+        if (mode == Mode::Duplicate && held->DoEditSession(cookie) == S_OK) {
+            return E_UNEXPECTED;
+        }
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE InWriteSession(TfClientId, BOOL*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetSelection(TfEditCookie, ULONG, ULONG, TF_SELECTION*, ULONG*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE SetSelection(TfEditCookie, ULONG, const TF_SELECTION*) override { return E_NOTIMPL; }
@@ -345,6 +400,27 @@ void exercise_keys() {
     down(a, 'X', FALSE);
     check(sink->OnPreservedKey(&a, GUID_NULL, &eaten), "preserved");
     require(!eaten, "preserved pass");
+    a.events = sink.Get();
+    require(a.requests == 0 && b.requests == 0, "probe issued unexpected edit");
+    prefix();
+    down(a, VK_SPACE, TRUE);
+    require(a.writes == 1 && a.value == 0x5de5, "expected single U+5DE5");
+    down(a, VK_SPACE, FALSE);
+    for (auto mode : {Document::Mode::Deny, Document::Mode::Refuse, Document::Mode::LoseFocus,
+                      Document::Mode::Late}) {
+        a.mode = mode;
+        prefix();
+        down(a, VK_SPACE, FALSE);
+        check(sink->OnSetFocus(TRUE), "restore after rejection");
+        require(a.writes == 1, "unexpected failed edit");
+    }
+    a.mode = Document::Mode::Duplicate;
+    prefix();
+    require(a.delayed && a.delayed->DoEditSession(Document::cookie) != S_OK, "late callback");
+    a.delayed.Reset();
+    down(a, VK_SPACE, TRUE);
+    require(a.writes == 2 && a.requests == 6 && b.writes == 0, "duplicate or missing edit");
+    std::puts("edits normal/deny/refuse/focus/late/duplicate OK");
     prefix();
     activation.stop();
     down(a, 'A', FALSE);
