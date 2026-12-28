@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "ascii_dot_after_digit": true,
+  "auto_commit_unique": true,
+  "fifth_key": "visible",
+  "shift_toggle": true,
+  "ctrl_period": true,
+  "chinese_punctuation": true,
+  "page_size": 5,
+  "orientation": "horizontal",
+  "remember_language_per_app": true
+}

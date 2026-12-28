@@ -2,6 +2,7 @@
 //! translated marks and edit sessions. This module never reads a dictionary file.
 pub mod edits;
 pub mod panel;
+pub mod settings;
 
 use keyink_core::composition::Input;
 use keyink_core::routing::{Language, Marks, Switch};
