@@ -26,3 +26,13 @@ cargo run --locked --release -p keyink-windows --example bridge_replay -- "/path
 ```
 
 2026-12-28 · [CI #73](https://github.com/valuetodays/keyink/actions/runs/52234883119) 因测试排版失败，修正后 [专项 CI #74](https://github.com/valuetodays/keyink/actions/runs/52234969600) head 9b7a37a6c343020a069dc238ed8dd735e7a36b21。Windows 2022、Ubuntu 24.04 各 85/85 和离线合成校验 6/6。两端均在回放前后通过 DICT-01。Release 回放 32 次 qvlf 和中文逗号。第一次在已有组合时停用专业词库，仍提交“键墨，”，其后 31 次均提交“急转，”。32 次重复票据均未调用写入。另有合成测试覆盖延迟失焦、错误票据、限制区域、快捷键、英文、原码、拒绝后重选、标点和空码。专项后移除临时下载步骤，原表不入库。Windows 注册检查属于 P00 探针。
+
+[PR #27](https://github.com/valuetodays/keyink/pull/27) 离线 [CI #75](https://github.com/valuetodays/keyink/actions/runs/52235173910) 与 [Main CI #76](https://github.com/valuetodays/keyink/actions/runs/52235326003) 各端 85/85 和合成校验 6/6。main bfa09ab7601eeb8ae26507daeaf7d5ea82975720。
+
+## P03.04A 编辑请求状态与重入
+
+适配层 Driver 持有线程内的 Bridge。每次提交只生成一个 Edit，回调只弱引用所属实例。未来 COM 接线必须区分外层 HRESULT 和内部会话结果。请求拒绝调用 deny，TF_S_ASYNC 仅记录 queued 并保留 Edit。同步执行可能早于请求返回，后到的拒绝或排队状态不能重复推进。主动拒绝必须处理 Commit::Unconsumed 返回的第五键。回调被直接释放时只撤销待提交状态，无法替宿主补键。
+
+真正进入原上下文的合法编辑会话后重新判定权限，由 run 准备 [InsertTextAtSelection](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinsertatselection-inserttextatselection) 所需 UTF-16 及 LONG 长度。计数单位为 UTF-16 码元，不附加终止符。输入仅在调用期间有效。不得持有 Bridge 借用跨越宿主调用。写入前消费回调，返回后再核对焦点与票据。宿主重入导致焦点变化但已成功插入时返回 WrittenAfterReset，不重发，不清空新组合。写入闭包 panic 时状态不确定，撤销仍匹配的旧上下文并返回 WriterFault。该保护不代替未来每个 FFI 边界的异常隔离。
+
+验收使用模拟回调，覆盖排队、同步早到、拒绝、第五键、代理对、重入、权限变化、释放和异常。仍需 P03.04B 接入真实 COM 类工厂与 TSF 生命周期。
