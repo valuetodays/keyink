@@ -12,6 +12,7 @@ $staged = Join-Path $root 'new.json'
 $current = Join-Path $folder 'settings.json'
 $children = @()
 $ok = $false
+$retries = @{ 5 = 0; 32 = 0; 33 = 0; total = 0; writes = 0 }
 Write-Host "P04.06 start=$([DateTimeOffset]::UtcNow.ToString('o')) idle_s=$IdleSeconds expected_minutes=2-4"
 
 function Start-ReloadHost {
@@ -80,8 +81,21 @@ function Measure-ReloadIdle([string]$stage) {
 function Publish-ReloadFile([string]$content) {
     [IO.File]::WriteAllText($staged, $content)
     $start = [Diagnostics.Stopwatch]::GetTimestamp()
-    [IO.File]::Move($staged, $current, $true)
-    return $start
+    for ($attempt = 0; $attempt -le 5; $attempt++) {
+        try {
+            [IO.File]::Move($staged, $current, $true)
+            $retries.writes++
+            return $start
+        } catch {
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($attempt -eq 5 -or -not $retries.ContainsKey($code)) {
+                throw "Reload replace failed code=$code attempt=$($attempt + 1) completed=$($retries.writes)"
+            }
+            $retries[$code]++
+            $retries.total++
+            [Threading.Thread]::Sleep(2 -shl $attempt)
+        }
+    }
 }
 
 function Get-ReloadLatency([long]$start, [string]$command) {
@@ -154,6 +168,7 @@ try {
     Write-Host "P04.06 invalid_hold_ms=250 recovered_us=$($recovered -join ',')"
 
     # Only the last replacement enables Ctrl+period. Earlier writes vary page size.
+    $priorRetries = $retries.total
     $burst = [Diagnostics.Stopwatch]::StartNew()
     for ($i = 0; $i -lt 999; $i++) {
         $null = Publish-ReloadFile ($off.TrimEnd('}') + ',"candidate.pageSize":' + (1 + $i % 9) + '}')
@@ -161,7 +176,7 @@ try {
     $last = Publish-ReloadFile $on
     $burst.Stop()
     $final = @(Get-ReloadLatency $last 'on')
-    Write-Host "P04.06 burst=1000 write_ms=$($burst.ElapsedMilliseconds) final_us=$($final -join ',')"
+    Write-Host "P04.06 burst=1000 retries=$($retries.total - $priorRetries) write_ms=$($burst.ElapsedMilliseconds) final_us=$($final -join ',')"
     $null = Get-ReloadLatency (Publish-ReloadFile $off) 'off'
     Send-ReloadCommand 'end'
     foreach ($i in 0..1) {
@@ -194,6 +209,7 @@ try {
     if (Test-Path -LiteralPath $root) {
         Remove-Item -LiteralPath $root -Recurse -Force
     }
+    Write-Host "P04.06 writes=$($retries.writes) retries=$($retries.total) access=$($retries[5]) sharing=$($retries[32]) lock=$($retries[33])"
     $clock.Stop()
     Write-Host "P04.06 end=$([DateTimeOffset]::UtcNow.ToString('o')) elapsed_ms=$($clock.ElapsedMilliseconds) success=$ok"
 }
