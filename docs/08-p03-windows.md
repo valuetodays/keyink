@@ -199,3 +199,5 @@ Windows 合成回放在正式 DLL 中打开五项首页，移动光标切到一�
 显式绑定优先。未绑定时首次成功激活使用 [Windows 线程池](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-trysubmitthreadpoolcallback) 后台读入，先尝试 keyink.snapshot，失败后尝试 keyink-base.snapshot。后台只发布不可变索引，不访问 STA 处理器。独立持有 DLL 引用，通过 [FreeLibraryWhenCallbackReturns](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-freelibrarywhencallbackreturns) 在回调结束后释放。KeyInkSnapshotStatus 由同 STA 持有主接口的诊断宿主调用，1 就绪、0 尚未完成、-1 不可用。按键预判接入就绪快照，未就绪或校验失败时透传。每个处理器只尝试一次，替换文件后须新建处理器。
 
 scripts/test-probe.ps1 在临时目录使用 Debug 和 Release 原生 DLL，省略手工绑定，回放 qvlf 的基础、扩展与摘要损坏回退。文件缺失、损坏且基础表重复编码时检查透传。scripts/test-full-dictionary.ps1 提供固定原表专项入口。真实桌面、跨进程热更新、安装器及首键延迟仍待验证。
+
+[CI #123](https://github.com/valuetodays/keyink/actions/runs/52264596707) 两平台在 replay 摘要写入的格式检查处停止，已按 rustfmt 输出调整，未计作功能通过。

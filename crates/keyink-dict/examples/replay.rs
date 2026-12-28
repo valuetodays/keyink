@@ -87,7 +87,9 @@ fn main() {
                     _ => "keyink.snapshot",
                 };
                 let mut sealed = fs::File::create_new(Path::new(&dir).join(filename)).unwrap();
-                sealed.write_all(&Sha256::digest(contents.as_bytes())).unwrap();
+                sealed
+                    .write_all(&Sha256::digest(contents.as_bytes()))
+                    .unwrap();
                 sealed.write_all(contents.as_bytes()).unwrap();
             }
             let mut writer = fs::File::create_new(file).expect("new snapshot file");
