@@ -108,6 +108,79 @@ impl<'a> Index<'a> {
     }
 }
 
+// Research projection of the Super file. Only its first two fields are used.
+fn comparison(source: &str) -> Result<Index<'_>, &'static str> {
+    let mut lines = source.lines();
+    if !lines.any(|line| line == "...") {
+        return Err("comparison header missing");
+    }
+    let mut index = Index::default();
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('\t');
+        let text = fields.next().unwrap_or_default();
+        let code = fields.next().ok_or("comparison code missing")?;
+        index.add(text, code, None);
+    }
+    Ok(index)
+}
+
+// Append to a copy of an already ordered list. No candidate is re-ranked.
+fn overlay<'a>(base: &[&'a str], alias: &'a str) -> Vec<&'a str> {
+    let mut result = base.to_vec();
+    if !base.contains(&alias) {
+        result.push(alias);
+    }
+    result
+}
+
+fn compare(
+    chars: &[char],
+    index: &Index<'_>,
+    rows: &[keyink_core::rime::Row<'_>],
+    source: &str,
+) -> Result<(), &'static str> {
+    let other = comparison(source)?;
+    let mut same = 0;
+    let mut partial = 0;
+    let mut disjoint = 0;
+    let mut sizes = Vec::new();
+    for ch in chars {
+        let left = index.codes.get(ch).ok_or("missing baseline character")?;
+        let right = other.codes.get(ch).ok_or("missing comparison character")?;
+        if left == right {
+            same += 1;
+            continue;
+        }
+        if left.is_disjoint(right) {
+            disjoint += 1;
+        } else {
+            partial += 1;
+        }
+        for code in right.difference(left) {
+            let base: Vec<_> = rows
+                .iter()
+                .filter(|row| row.code == *code)
+                .map(|row| row.text)
+                .collect();
+            let alias = ch.to_string();
+            let result = overlay(&base, &alias);
+            if !result.starts_with(&base) || result.len() != base.len() + 1 {
+                return Err("original order changed or alias not added");
+            }
+            sizes.push(base.len());
+        }
+    }
+    println!("DICT-05 same={same} partial={partial} disjoint={disjoint} existing={sizes:?}");
+    if (same, partial, disjoint) != (8092, 6, 7) || sizes != [2, 5, 1, 5, 0, 2, 0, 1, 1] {
+        return Err("unexpected compatibility differences");
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), &'static str> {
     let mut args = std::env::args_os().skip(1);
     let bytes = std::fs::read(args.next().ok_or("missing table")?).map_err(|_| "table read")?;
@@ -117,7 +190,8 @@ fn main() -> Result<(), &'static str> {
         return Err("unexpected reference size");
     }
     let mut index = Index::default();
-    for row in parse(&bytes).map_err(|_| "invalid table")? {
+    let rows = parse(&bytes).map_err(|_| "invalid table")?;
+    for row in &rows {
         index.add(row.text, row.code, row.stem);
     }
     let mut ok = true;
@@ -154,6 +228,10 @@ fn main() -> Result<(), &'static str> {
     ok &= (lengths, multi, no_four) == ([25, 616, 7012, 67366], 4346, 3424);
     if !ok {
         return Err("coverage or reverse index differs from baseline");
+    }
+    if let Some(path) = args.next() {
+        let source = std::fs::read_to_string(path).map_err(|_| "comparison read")?;
+        compare(&chars, &index, &rows, &source)?;
     }
     Ok(())
 }
@@ -208,5 +286,30 @@ mod tests {
         index.add("甲", "xya", None);
         assert!(index.valid_stems());
         assert_eq!(index.missing(&grade, 3), ['乙']);
+    }
+
+    #[test]
+    fn aliases_only_append_and_are_reversible() {
+        let base = ["甲乙", "甲"];
+        let enabled = overlay(&base, "乙");
+        assert_eq!(enabled, ["甲乙", "甲", "乙"]);
+        assert_eq!(overlay(&enabled, "乙"), enabled);
+        assert_eq!(overlay(&base, "甲"), base);
+        assert_eq!(overlay(&[], "乙"), ["乙"]);
+        assert_eq!(base, ["甲乙", "甲"]);
+    }
+
+    #[test]
+    fn differences_are_sets_not_row_counts() {
+        let mut index = Index::default();
+        index.add("甲", "a", None);
+        index.add("甲", "b", None);
+        let reference = "---\n...\n甲\ta\n甲\ta\n甲\tz\n乙\tabc";
+        let other = comparison(reference).unwrap();
+        let a = &index.codes[&'甲'];
+        let b = &other.codes[&'甲'];
+        assert_eq!(a.intersection(b).count(), 1);
+        assert_eq!(b.difference(a).count(), 0);
+        assert!(comparison("甲\ta").is_err());
     }
 }
