@@ -31,3 +31,9 @@ jobs:
         env:
           EXPECTED_HOST: ${{ matrix.host }}
         run: bash scripts/verify.sh
+      - name: Check isolated COM and TSF registration
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        env:
+          KEYINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/verify-registration.ps1
