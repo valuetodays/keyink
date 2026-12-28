@@ -24,3 +24,5 @@ Submit 只代表申请编辑。接入层按 [RequestEditSession](https://learn.m
 ```bash
 cargo run --locked --release -p keyink-windows --example bridge_replay -- "/path/to/wubi86.dict.yaml"
 ```
+
+2026-12-28 · [CI #73](https://github.com/valuetodays/keyink/actions/runs/52234883119) 因测试排版失败，修正后 [专项 CI #74](https://github.com/valuetodays/keyink/actions/runs/52234969600) head 9b7a37a6c343020a069dc238ed8dd735e7a36b21。Windows 2022、Ubuntu 24.04 各 85/85 和离线合成校验 6/6。两端均在回放前后通过 DICT-01。Release 回放 32 次 qvlf 和中文逗号。第一次在已有组合时停用专业词库，仍提交“键墨，”，其后 31 次均提交“急转，”。32 次重复票据均未调用写入。另有合成测试覆盖延迟失焦、错误票据、限制区域、快捷键、英文、原码、拒绝后重选、标点和空码。专项后移除临时下载步骤，原表不入库。Windows 注册检查属于 P00 探针。
