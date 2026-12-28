@@ -154,6 +154,13 @@ impl<D: Snapshot> Session<D> {
         self.code().len() == 4 && self.matches().is_empty()
     }
 
+    /// One-based visible page and total, using the active snapshot.
+    pub fn page_numbers(&self) -> Option<(usize, usize)> {
+        let count = self.matches().len();
+        let size = self.size.get();
+        (count > 0).then(|| (self.start / size + 1, count.div_ceil(size)))
+    }
+
     pub fn page(&self) -> &[String] {
         let rest = self.matches().get(self.start..).unwrap_or_default();
         &rest[..self.size.get().min(rest.len())]
