@@ -122,3 +122,16 @@ cargo run --locked -p keyink-core --example audit_coverage -- "/path/to/wubi86.d
 ```
 
 按字建立有序去重编码集合。一码、二码为简码，四码为四位全码，三码单列，不能仅凭长度判定是简码还是完整拆分。验证 25 个一级简码与键位的对应，逐字验证两位 stem 是至少一个三或四位编码的前缀。研究索引不规定候选排序。常规 verify.sh 仅运行合成回放。
+
+2026-12-28 · [CI #44](https://github.com/valuetodays/keyink/actions/runs/52228929511) 修正 rustfmt。[CI #45](https://github.com/valuetodays/keyink/actions/runs/52229016316) 的合成正例误含 z，保留 xyz 作反例，新增 xya 验证有效前缀。[专项 CI #46](https://github.com/valuetodays/keyink/actions/runs/52229112452) head d805756e8fec4d24ebc609cd7c225a54a0af975e，两端均通过 57/57 与合成校验 6/6。完整原表通过 DICT-01，参照表通过 blob 核验。Windows 和 Ubuntu 独立复算一致。
+
+| 指标 | 结果 |
+| --- | --- |
+| 一级 / 二级 / 三级 | 3500/3500、3000/3000、1605/1605，缺字集合为空 |
+| 规范字最长三码 | 869，均有三位编码 |
+| 单字 / 词组 | 70,377 / 61,194 |
+| 去重字码对，按一到四位 | 25、616、7,012、67,366，合计 75,019 |
+| 多码单字 / 无四码单字 | 4,346 / 3,424 |
+| 一级简码键位与 stem | 25/25 |
+
+第 3 节 13 字是两份码表的编码集合差异，全部可输入。未修改任何候选。专项后恢复原工作流。
