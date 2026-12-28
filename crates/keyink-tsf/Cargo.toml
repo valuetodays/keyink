@@ -11,6 +11,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(keyink_test_gate)"] }
 unsafe_op_in_unsafe_fn = "deny"
 
 [dependencies]

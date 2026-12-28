@@ -81,6 +81,20 @@ try {
             [IO.File]::WriteAllBytes($copy, [byte[]](1, 2, 3))
             Assert-TrialCheck 'DLL_INVALID'
             Write-Output "P03.07C profile=$profile missing/base/active/corrupt/invalid-dll OK"
+            $target = Join-Path $temp 'first-key'
+            $options = @('rustc', '--locked', '--offline', '--manifest-path',
+                (Join-Path $PSScriptRoot '../Cargo.toml'), '-p', 'keyink-tsf', '--lib', '--target-dir', $target)
+            if ($profile -eq 'release') {
+                $options += '--release'
+            }
+            & cargo @options -- --cfg keyink_test_gate
+            if ($LASTEXITCODE -ne 0) {
+                throw "First-key test build failed ($profile)"
+            }
+            $gated = Join-Path $target $profile
+            Write-TestSnapshot (Join-Path $gated 'keyink-base.snapshot') "keyink-v1`nqvlf`t键墨`nvlf`t尾`n"
+            [ProbeCheck]::RunFirstKey((Join-Path $gated 'keyink_tsf.dll'), $service)
+            Write-Output "P03.07E profile=$profile pending/boundary/suffix/complete OK"
             Write-Output "P03.07A profile=$profile missing/base/active/digest-fallback/malformed/oversize OK"
         }
     } finally {

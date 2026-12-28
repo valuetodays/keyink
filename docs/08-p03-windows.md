@@ -266,3 +266,18 @@ pwsh -NoProfile -File scripts/check-trial.ps1 -Directory D:\trial\v1
 | 工作集增量（KiB） | 25000 | 25000 | 25008 |
 
 两个耗时共用起点，不能相加。配置已返回时词库可能仍在加载。后续应单独验证这段时间内的首键行为。20 轮不足以估计稳定的尾延迟。常规工作流已恢复合成样本，不下载或分发原表。
+
+[PR #46](https://github.com/valuetodays/keyink/pull/46) 合并至 `1d2548ce6e1f1579a02c932924e81975c8b7a6e3`。[Main CI #137](https://github.com/valuetodays/keyink/actions/runs/52270491616) Windows 102/102、Ubuntu 99/99，常规合成注册加载及清理通过。
+
+## P03.07E 加载期间的首键
+
+运行 bash scripts/verify.sh（Windows x64 MSVC）。在独立构建目录为 Debug 和 Release 各生成一个仅测试用的 DLL，keyink_test_gate 在后台发布前等待测试宿主放行，超时按失败处理。正式 DLL 必须没有放行导出。测试使用真实 Edit、模拟 TSF 上下文和合成词库，按 [ITfKeyEventSink](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nn-msctf-itfkeyeventsink) 入口回放。每次预判返回透传后仍额外调用按下入口，验证防御行为。
+
+| 步骤 | 预期 |
+| --- | --- |
+| 加载中按 QVLF | 预判、按下和抬起透传，模拟宿主逐字写入 qvlf，输入法无提交、无候选 |
+| 再预判 Q，词库就绪后才调用按下 | 本键仍透传，控件为 qvlfq |
+| 继续 VLF 和空格 | 只提交合成的三键词“尾”，不能追溯消费上一键 |
+| 再输入完整 QVLF 和空格 | 提交“键墨”，控件最终为 qvlfq尾键墨，输入法总共写两次 |
+
+按键在词库就绪前可能由应用直接输出英文，同一串编码跨越就绪时点可能拆开。此项检查已有透传策略，不引入阻塞、缓存或补发。真实应用如何处理透传键、实体键盘时序及首屏延迟仍待实机验证。
