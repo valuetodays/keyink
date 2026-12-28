@@ -112,3 +112,41 @@ fn search_reset_and_transfer_preserve_unsaved_changes() {
     assert_eq!(Settings::read(&path).unwrap(), draft);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn appearance_preview_updates_without_saving() {
+    let dir = std::env::temp_dir().join(format!("keyink-preview-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let mut ui = Editor::open(&path).unwrap();
+    ui.set(MENU, 4);
+    ui.command(MENU).unwrap();
+    ui.set(FONT, 2);
+    ui.set(POINTS, 16);
+    ui.set(THEME, 2);
+    ui.set(RADIUS, 12);
+    ui.set(PAD, 14);
+    ui.set(DIRECTION, 1);
+    ui.dialog.text(BG, "#123456");
+    ui.dialog.text(FG, "#FFFFFF");
+    ui.dialog.text(ACCENT, "#ffeebb");
+    ui.command(ACCENT).unwrap();
+    assert!(ui.preview.borrow().is_some());
+    assert!(!path.exists());
+    let draft = ui.read().unwrap();
+    assert_eq!(draft.font_size, 28);
+    assert_eq!(draft.font_family, FontFamily::KaiTi);
+    assert_eq!(draft.theme, Theme::Dark);
+    assert_eq!(draft.highlight, Color::Rgb(0xffeebb));
+    assert_eq!((draft.radius, draft.padding), (12, 14));
+    ui.dialog.text(BG, "#xx");
+    assert!(ui.command(SAVE).is_err());
+    assert!(!path.exists());
+    ui.command(ONE + BG).unwrap();
+    assert_eq!(ui.read().unwrap().background, Color::Auto);
+    ui.command(SAVE).unwrap();
+    drop(ui);
+    let ui = Editor::open(&path).unwrap();
+    assert_eq!(ui.read().unwrap().text, Color::Rgb(0xffffff));
+    fs::remove_dir_all(dir).unwrap();
+}

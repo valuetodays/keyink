@@ -8,5 +8,13 @@
   "shortcuts.shiftToggle": true,
   "shortcuts.ctrlPeriod": true,
   "candidate.pageSize": 5,
-  "candidate.orientation": "horizontal"
+  "candidate.orientation": "horizontal",
+  "appearance.fontFamily": "Microsoft YaHei UI",
+  "appearance.fontSize": 16,
+  "appearance.theme": "system",
+  "appearance.backgroundColor": "auto",
+  "appearance.textColor": "auto",
+  "appearance.highlightColor": "auto",
+  "appearance.borderRadius": 0,
+  "appearance.padding": 6
 }

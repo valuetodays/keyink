@@ -14,7 +14,7 @@ fn string(words: &mut Vec<u16>, value: &str) {
 
 pub(super) fn build() -> Vec<u32> {
     // WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER | DS_SETFONT
-    let mut words = vec![0x840, 0x80c8, 0, 0, 0, 0, 0, 450, 269, 0, 0];
+    let mut words = vec![0x840, 0x80c8, 0, 0, 0, 0, 0, 450, 340, 0, 0];
     string(&mut words, "键墨输入法 · 设置");
     words.push(10);
     string(&mut words, "Microsoft YaHei UI");
@@ -34,14 +34,18 @@ pub(super) fn build() -> Vec<u32> {
     add(SEARCH, 0x81, TAB | 0x800080, [108, 10, 215, 18], "");
     add(CLEAR, BUTTON, TAB, [327, 9, 42, 20], "清空");
     add(MODIFIED, BUTTON, TAB, [374, 9, 64, 20], "已修改");
-    add(MENU, 0x83, TAB | 0xa00101, [12, 39, 91, 151], "");
+    add(MENU, 0x83, TAB | 0xa00101, [12, 39, 91, 228], "");
     add(TITLE, LABEL, 0, [116, 40, 320, 15], "");
     for &(id, name, _) in OPTIONS {
         let y = row(id);
         match id {
-            SIZE | DIRECTION | FIFTH => {
+            SIZE | DIRECTION | FIFTH | FONT..=THEME | RADIUS..=PAD => {
                 add(id + LABEL_OFFSET, LABEL, 0, [116, y + 3, 62, 14], name);
                 add(id, 0x85, COMBO, [181, y, 142, 145], "");
+            }
+            BG..=ACCENT => {
+                add(id + LABEL_OFFSET, LABEL, 0, [116, y + 3, 62, 14], name);
+                add(id, 0x81, TAB | 0x800080, [181, y, 142, 18], "");
             }
             _ => add(id, BUTTON, CHECK, [116, y, 209, 17], name),
         }
@@ -49,14 +53,15 @@ pub(super) fn build() -> Vec<u32> {
         add(id + ONE, BUTTON, TAB, [388, y, 50, 18], "重置");
     }
     add(HINT, LABEL, 0, [116, 148, 320, 38], "");
-    add(11, LABEL, 0x10, [12, 194, 426, 1], "");
-    add(STATUS, LABEL, 0, [12, 201, 426, 22], "");
-    add(OPEN, BUTTON, TAB, [12, 231, 71, 22], "打开 JSON");
-    add(IMPORT, BUTTON, TAB, [88, 231, 51, 22], "导入…");
-    add(EXPORT, BUTTON, TAB, [144, 231, 51, 22], "导出…");
-    add(RESET, BUTTON, TAB, [200, 231, 83, 22], "全部重置");
-    add(CANCEL, BUTTON, TAB, [306, 231, 62, 22], "取消");
-    add(SAVE, BUTTON, TAB | 1, [376, 231, 62, 22], "保存");
+    add(PREVIEW, LABEL, 0x02000000, [116, 187, 320, 74], "");
+    add(11, LABEL, 0x10, [12, 265, 426, 1], "");
+    add(STATUS, LABEL, 0, [12, 272, 426, 22], "");
+    add(OPEN, BUTTON, TAB, [12, 302, 71, 22], "打开 JSON");
+    add(IMPORT, BUTTON, TAB, [88, 302, 51, 22], "导入…");
+    add(EXPORT, BUTTON, TAB, [144, 302, 51, 22], "导出…");
+    add(RESET, BUTTON, TAB, [200, 302, 83, 22], "全部重置");
+    add(CANCEL, BUTTON, TAB, [306, 302, 62, 22], "取消");
+    add(SAVE, BUTTON, TAB | 1, [376, 302, 62, 22], "保存");
     words.push(0);
     words
         .chunks_exact(2)

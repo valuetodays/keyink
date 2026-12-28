@@ -88,10 +88,10 @@ unsafe extern "system" fn callback(hwnd: Handle, msg: u32, wp: usize, _: isize) 
     let id = match msg {
         0x110 => return 1, // WM_INITDIALOG
         0x10 => super::CANCEL,
-        WM_COMMAND if wp as u16 == super::SEARCH && wp >> 16 != 0x300 => return 0,
+        WM_COMMAND if matches!(wp as u16, super::SEARCH | super::BG..=super::ACCENT) && wp >> 16 != 0x300 => return 0,
         WM_COMMAND if wp as u16 == super::MENU && wp >> 16 != 1 => return 0,
         WM_COMMAND
-            if matches!(wp as u16, super::FIFTH | super::SIZE | super::DIRECTION)
+            if matches!(wp as u16, super::FIFTH | super::SIZE | super::DIRECTION | super::FONT..=super::THEME | super::RADIUS..=super::PAD)
                 && wp >> 16 != 1 =>
         {
             return 0;
@@ -124,10 +124,25 @@ impl Dialog {
         self.0
     }
 
+    pub(super) fn preview(&self, s: &super::Settings) -> Option<keyink_render::Popup> {
+        // SAFETY: Editor drops the sample before its dialog and its STATIC host.
+        unsafe {
+            let host = GetDlgItem(self.0, super::PREVIEW.into());
+            if host.is_null() {
+                return None;
+            }
+            keyink_render::Popup::preview(host, s)
+        }
+    }
+
     pub(super) fn query(&self) -> String {
+        self.value(super::SEARCH)
+    }
+
+    pub(super) fn value(&self, id: u16) -> String {
         let mut buffer = [0u16; 257];
         // SAFETY: the buffer has room for 256 UTF-16 units and the terminator.
-        let n = unsafe { GetDlgItemTextW(self.0, super::SEARCH.into(), buffer.as_mut_ptr(), 257) };
+        let n = unsafe { GetDlgItemTextW(self.0, id.into(), buffer.as_mut_ptr(), 257) };
         String::from_utf16_lossy(&buffer[..n as usize])
             .trim()
             .to_ascii_lowercase()
@@ -170,7 +185,7 @@ impl Dialog {
     pub(super) fn selection(&self, id: u16, value: Option<usize>) -> usize {
         let (get, set) = match id {
             super::MENU => (0x188, 0x186),
-            super::FIFTH | super::SIZE | super::DIRECTION => (0x147, 0x14e),
+            super::FIFTH | super::SIZE | super::DIRECTION | super::FONT..=super::THEME | super::RADIUS..=super::PAD => (0x147, 0x14e),
             _ => (0xf0, 0xf1),
         };
         let msg = match value {

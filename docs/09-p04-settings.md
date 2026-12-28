@@ -113,3 +113,26 @@ Windows CI 在 debug 和 release 创建隐藏窗口，使用临时目录。缺�
 ### 工程验收
 
 Windows 下运行 `cargo test --locked -p keyink-preferences`，release 另加 `--release`。临时目录回放旧版导入、中文和英文键搜索、多条件筛选、无匹配、单项恢复、错误文件、重复导出、再次导入保存。文件选择使用 [Windows 通用对话框](https://learn.microsoft.com/windows/win32/api/commdlg/ns-commdlg-openfilenamew)，设置 OFN_NOCHANGEDIR，避免改变进程工作目录。真实选择窗口、记事本联动、键盘焦点与多屏缩放待实机验收。
+
+## P04.04 候选窗外观与实时预览
+
+[PR #59](https://github.com/valuetodays/keyink/pull/59) 合并至 `ff83c9ae97f3ec9b2cff5b797738d6d96b6775d0`。[独立 Main CI #178](https://github.com/valuetodays/keyink/actions/runs/52320618483) Windows 124 次、Ubuntu 110 次测试通过。包含两轮设置窗口回放，桌面验收暂缓。
+
+打开 keyink-preferences.exe，搜索 `appearance` 或选择左侧外观分类。下方使用固定示例展示草稿，最多显示三个候选，空间不足时缩小。示例不读取真实输入、剪贴板或用户词库。重置与取消沿用原语义。保存后重新启动目标应用。
+
+| 键名 | 默认值 | 可选值 |
+| --- | --- | --- |
+| `appearance.fontFamily` | Microsoft YaHei UI | Microsoft YaHei UI、SimSun、KaiTi、SimHei。字体缺失由系统替代 |
+| `appearance.fontSize` | 16 | 12 到 28，按 96 DPI 像素计算 |
+| `appearance.theme` | system | system 使用系统窗口与选中色，light 浅色，dark 深色 |
+| `appearance.backgroundColor` | auto | 主题背景或 #RRGGBB |
+| `appearance.textColor` | auto | 主题文字或 #RRGGBB，背景自定义时 auto 选黑白文字 |
+| `appearance.highlightColor` | auto | 主题选中色或 #RRGGBB，自定义时高亮文字选黑白 |
+| `appearance.borderRadius` | 0 | 0 到 16，0 为直角 |
+| `appearance.padding` | 6 | 0 到 16，垂直留白，左右额外保留 4 像素 |
+
+外观键是 v2 的可选扩展。旧 v1、v2 缺项采用默认值，旧程序会拒绝新增字段，降级前请保留原配置。系统配色取自 [GetSysColor](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getsyscolor)，不读取应用深色模式注册表。圆角区域按 [SetWindowRgn](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setwindowrgn) 的所有权规则处理。自定义前景和背景时请保证颜色易于辨认。
+
+### 验收
+
+`bash scripts/verify.sh` 覆盖默认值与 Schema、错误范围和颜色拒绝、配置往返、96/144/192 DPI 的大字号边界。Windows 增加配色通道、真实弹窗圆角与焦点、隐藏设置页预览、取消写入与保存重读。实机另验浅深配色、字体缺失、多屏缩放、圆角、预览与真实输入观感。

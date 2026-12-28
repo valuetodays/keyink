@@ -4,6 +4,14 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub fn sample(count: u8) -> Self {
+        let mut lines = vec!["aaaa    1/2".to_owned()];
+        for label in ["1. 键墨", "2. 五笔", "3. 输入"].iter().take(count.into()) {
+            lines.push((*label).to_owned());
+        }
+        Self { lines }
+    }
+
     pub fn lines(&self) -> &[String] {
         &self.lines
     }
@@ -38,6 +46,17 @@ pub fn place(caret: Rect, work: Rect, dpi: u32, rows: usize) -> Option<Rect> {
 }
 
 pub fn layout(caret: Rect, work: Rect, dpi: u32, lines: usize, horizontal: bool) -> Option<Rect> {
+    styled(caret, work, dpi, lines, horizontal, &crate::settings::Settings::default())
+}
+
+pub fn styled(
+    caret: Rect,
+    work: Rect,
+    dpi: u32,
+    lines: usize,
+    horizontal: bool,
+    settings: &crate::settings::Settings,
+) -> Option<Rect> {
     if !(48..=768).contains(&dpi)
         || !(1..=10).contains(&lines)
         || caret.left > caret.right
@@ -59,7 +78,8 @@ pub fn layout(caret: Rect, work: Rect, dpi: u32, lines: usize, horizontal: bool)
     if width < scale(96) {
         return None;
     }
-    let height = scale(12) + scale(28) * rows as i32;
+    let height = scale(2 * i32::from(settings.padding))
+        + scale(i32::from(settings.font_size) + 12) * rows as i32;
     let gap = scale(4);
     let left = caret.left.min(work.right.checked_sub(width)?);
     let below = caret.bottom.checked_add(gap);
@@ -153,6 +173,24 @@ mod tests {
             }
         }
         assert_eq!(cases, 360);
+    }
+
+    #[test]
+    fn appearance_scales_before_placement() {
+        let settings = crate::settings::Settings {
+            font_size: 28,
+            padding: 16,
+            ..Default::default()
+        };
+        let work = Rect::new(0, 0, 900, 800);
+        let caret = Rect::new(880, 765, 881, 788);
+        for dpi in [96, 144, 192] {
+            let rect = styled(caret, work, dpi, 4, false, &settings).unwrap();
+            assert_eq!(rect.bottom - rect.top, 192 * dpi as i32 / 96);
+            assert_eq!(rect.right, 900);
+            assert!(rect.bottom < caret.top);
+            assert!(styled(caret, work, dpi, 11, false, &settings).is_none());
+        }
     }
 
     #[test]

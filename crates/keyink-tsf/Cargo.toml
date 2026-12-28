@@ -18,3 +18,4 @@ unsafe_op_in_unsafe_fn = "deny"
 sha2 = "0.10.9"
 keyink-windows = { path = "../keyink-windows" }
 keyink-core = { path = "../keyink-core" }
+keyink-render = { path = "../keyink-render" }

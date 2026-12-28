@@ -23,6 +23,68 @@ pub enum Orientation {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum FontFamily {
+    #[serde(rename = "Microsoft YaHei UI")]
+    YaHei,
+    SimSun,
+    KaiTi,
+    SimHei,
+}
+
+impl FontFamily {
+    pub const ALL: [Self; 4] = [Self::YaHei, Self::SimSun, Self::KaiTi, Self::SimHei];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::YaHei => "Microsoft YaHei UI",
+            Self::SimSun => "SimSun",
+            Self::KaiTi => "KaiTi",
+            Self::SimHei => "SimHei",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Color {
+    Auto,
+    Rgb(u32),
+}
+
+impl TryFrom<String> for Color {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self> {
+        if value == "auto" {
+            return Ok(Self::Auto);
+        }
+        if let Some(hex) = value.strip_prefix('#') {
+            if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return u32::from_str_radix(hex, 16).map(Self::Rgb).map_err(|_| "Invalid RGB");
+            }
+        }
+        Err("Expected auto or #RRGGBB")
+    }
+}
+
+impl From<Color> for String {
+    fn from(value: Color) -> Self {
+        match value {
+            Color::Auto => "auto".into(),
+            Color::Rgb(rgb) => format!("#{rgb:06X}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     #[serde(rename = "settings.version", default = "missing_version")]
@@ -45,6 +107,22 @@ pub struct Settings {
     pub page_size: u8,
     #[serde(rename = "candidate.orientation")]
     pub orientation: Orientation,
+    #[serde(rename = "appearance.fontFamily")]
+    pub font_family: FontFamily,
+    #[serde(rename = "appearance.fontSize")]
+    pub font_size: u8,
+    #[serde(rename = "appearance.theme")]
+    pub theme: Theme,
+    #[serde(rename = "appearance.backgroundColor")]
+    pub background: Color,
+    #[serde(rename = "appearance.textColor")]
+    pub text: Color,
+    #[serde(rename = "appearance.highlightColor")]
+    pub highlight: Color,
+    #[serde(rename = "appearance.borderRadius")]
+    pub radius: u8,
+    #[serde(rename = "appearance.padding")]
+    pub padding: u8,
 }
 
 fn missing_version() -> u8 {
@@ -63,6 +141,14 @@ impl Default for Settings {
             chinese_punctuation: true,
             page_size: 5,
             orientation: Orientation::Horizontal,
+            font_family: FontFamily::YaHei,
+            font_size: 16,
+            theme: Theme::System,
+            background: Color::Auto,
+            text: Color::Auto,
+            highlight: Color::Auto,
+            radius: 0,
+            padding: 6,
             remember_language_per_app: true,
         }
     }
@@ -118,6 +204,7 @@ impl Legacy {
             ctrl_period: self.ctrl_period,
             page_size: self.page_size,
             orientation: self.orientation,
+            ..Settings::default()
         })
     }
 }
@@ -126,6 +213,14 @@ impl Settings {
     fn validate(&self) -> Result<()> {
         if self.version != 2 {
             return Err("Expected settings.version 2");
+        }
+        if !(12..=28).contains(&self.font_size) || self.radius > 16 || self.padding > 16 {
+            return Err("Invalid appearance dimensions");
+        }
+        for color in [self.background, self.text, self.highlight] {
+            if matches!(color, Color::Rgb(rgb) if rgb > 0xffffff) {
+                return Err("Invalid RGB");
+            }
         }
         if !(1..=9).contains(&self.page_size) {
             return Err("Expected candidate.pageSize between 1 and 9");
@@ -239,7 +334,13 @@ mod tests {
         }"#;
         let loaded = Settings::parse(legacy).unwrap();
         assert_eq!(Settings::parse(current), Ok(loaded));
-        let expected: serde_json::Value = serde_json::from_slice(current).unwrap();
+        let mut expected: serde_json::Value = serde_json::from_slice(current).unwrap();
+        let defaults = serde_json::to_value(Settings::default()).unwrap();
+        for (key, value) in defaults.as_object().unwrap() {
+            if key.starts_with("appearance.") {
+                expected[key] = value.clone();
+            }
+        }
         assert_eq!(serde_json::to_value(loaded).unwrap(), expected);
 
         let bytes = include_bytes!("../../../examples/settings.schema.json");
@@ -250,6 +351,31 @@ mod tests {
         for (key, spec) in props {
             assert!(key.contains('.'));
             assert_eq!(defaults[key], spec["default"]);
+        }
+    }
+
+    #[test]
+    fn appearance_round_trip_and_bounds() {
+        let json = br##"{"settings.version":2,"appearance.fontFamily":"KaiTi",
+            "appearance.fontSize":28,"appearance.theme":"dark","appearance.padding":0,
+            "appearance.borderRadius":16,"appearance.highlightColor":"#ab12ef"}"##;
+        let value = Settings::parse(json).unwrap();
+        assert_eq!(value.font_family, FontFamily::KaiTi);
+        assert_eq!(value.highlight, Color::Rgb(0xab12ef));
+        assert_eq!(Settings::parse(value.json().unwrap().as_bytes()), Ok(value));
+        for invalid in [
+            r#""fontSize":11"#,
+            r#""fontSize":29"#,
+            r#""padding":17"#,
+            r#""borderRadius":17"#,
+            r#""theme":"blue""#,
+            r#""fontFamily":"""#,
+            r##""textColor":"#12""##,
+            r##""backgroundColor":"#zzzzzz""##,
+        ] {
+            let field = invalid.trim_start_matches('"');
+            let json = format!(r#"{{"settings.version":2,"appearance.{field}}}"#);
+            assert!(Settings::parse(json.as_bytes()).is_err());
         }
     }
 
