@@ -1,7 +1,14 @@
 use keyink_core::composition::Input::{Backspace, Escape, Letter};
-use keyink_core::session::{Commit, Event, Outcome, Session, Snapshot, Ticket};
+use keyink_core::session::{
+    Commit, Event, Fifth, Outcome, Policy, Session, Snapshot, Ticket, Unique,
+};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+
+const MANUAL: Policy = Policy {
+    unique: Unique::Manual,
+    fifth: Fifth::Wait,
+};
 
 struct Fixture(Vec<String>, Vec<String>);
 
@@ -22,7 +29,7 @@ fn data(names: &[&str]) -> Arc<Fixture> {
 
 fn session() -> Session<Fixture> {
     let source = data(&["甲", "乙", "丙", "丁", "戊"]);
-    Session::new(source, NonZeroUsize::new(2).unwrap())
+    Session::new(source, NonZeroUsize::new(2).unwrap(), MANUAL)
 }
 
 fn type_code(s: &mut Session<Fixture>, code: &str) {
@@ -140,7 +147,7 @@ fn no_match_and_full_code_are_distinct() {
 
 #[test]
 fn extreme_page_size_does_not_overflow() {
-    let mut s = Session::new(data(&["甲"]), NonZeroUsize::MAX);
+    let mut s = Session::new(data(&["甲"]), NonZeroUsize::MAX, MANUAL);
     type_code(&mut s, "a");
     assert_eq!(s.handle(Event::Next), Outcome::Boundary);
     assert_eq!(s.page(), ["甲"]);
