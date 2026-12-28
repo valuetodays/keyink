@@ -442,3 +442,22 @@ Windows x64 MSVC、PowerShell 7，运行 bash scripts/verify.sh。Debug、Releas
 依据 [OnTestKeyDown](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeyeventsink-ontestkeydown) 和 [OnTestKeyUp](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeyeventsink-ontestkeyup) 记录修饰键序列，语言变化只在匹配的实际释放入口执行。[ToUnicodeEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-tounicodeex) 使用标志 4，限主键盘数字及 OEM 标点键。测试通过 [SetKeyboardState](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setkeyboardstate) 设置当前测试线程的合成状态，结束时还原。无需全局钩子。未确定独立半角标点切换键、小数点特例和按应用记忆偏好，不增加新快捷键。
 
 [CI #159](https://github.com/valuetodays/keyink/actions/runs/52286916443) Windows 首次回放在透传键的按下断言失败。预判拒绝无候选标点会清除旧组合，若宿主仍发来按下回调，不能重新按空闲标点接管。对标点只接受同一上下文已预判接管且布局结果一致的按下事件。异步候选后紧跟标点沿用有界顺序队列，避免覆盖尚未完成的写入。
+
+[PR #53](https://github.com/valuetodays/keyink/pull/53) 合并至 `d1409345743807102acf5de928e5461a7fe06ff9`。[Main CI #161](https://github.com/valuetodays/keyink/actions/runs/52287565989) Windows 112/112、Ubuntu 102/102。Debug 和 Release 正式 DLL 各三轮回放通过，含第二页标点和异步选词后连续两个标点。实机尚未验证 Shift 抬起在不同应用中的交付、其他键盘布局及鼠标组合。
+
+### P03.08C 四码与连续输入
+
+在 A–B 回放后沿用同一处理器与 Edit，合成表 AAAA 共六项，第二页首项为“庚”，C 为“丙”，A 首项为“𡎚墨”，BBBB 无候选。
+
+| 顺序 | 预期 |
+| --- | --- |
+| AAAA、PageDown、C、空格 | 第五码触发当前页首项“庚”，C 保留为下一码，空格提交“丙” |
+| AAAA、2 | 数字选第二项“乙” |
+| BBBB、A、空格 | DEC-08 空码按新字母重开，只写入“𡎚墨” |
+| BBBB、退格、Enter | 原码提交 bbb |
+| AAAA、Esc、空格 | 候选隐藏、空格透传，累计新增五次写入，核对整个控件文本 |
+
+### P03.08D 候选位置
+
+- 纯几何矩阵覆盖左侧负坐标、副屏在上方和顶部任务栏三个工作区，每区四角 × 96、120、144、168、192 DPI × 一至六行。验证 360 种组合均位于工作区内且不遮挡光标，右边界外的锚点拒绝。下方坐标加高度溢出时继续检查上方空间。
+- Windows 单屏测试把五档 DPI 数值传给正式弹窗，用 [GetWindowRect](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowrect) 对照右下角预期矩形，同时检查窗口不抢焦点且销毁后句柄无效。注入参数不改变系统缩放。真实多屏拖动、不同 DPI 感知模式和宿主字体仍待实机验收。
