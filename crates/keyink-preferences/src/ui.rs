@@ -25,10 +25,30 @@ const SIZE: u16 = 400;
 const DIRECTION: u16 = 401;
 
 const PAGES: [(&str, &str, &str, u16); 4] = [
-    ("输入", "input", "第五码用于处理已有候选的四码组合。语言记忆仅在应用进程内有效。", 4),
-    ("标点", "punctuation", "数字后使用半角点号，方便输入 3.14、版本号和 IP 地址。", 2),
-    ("快捷键", "shortcuts", "单按 Shift 会取消当前组合。切换标点请使用主键盘的句点键。", 2),
-    ("候选窗", "candidate", "每页最多显示 9 项。可按对应数字键选词。", 4),
+    (
+        "输入",
+        "input",
+        "第五码用于处理已有候选的四码组合。语言记忆仅在应用进程内有效。",
+        4,
+    ),
+    (
+        "标点",
+        "punctuation",
+        "数字后使用半角点号，方便输入 3.14、版本号和 IP 地址。",
+        2,
+    ),
+    (
+        "快捷键",
+        "shortcuts",
+        "单按 Shift 会取消当前组合。切换标点请使用主键盘的句点键。",
+        2,
+    ),
+    (
+        "候选窗",
+        "candidate",
+        "每页最多显示 9 项。可按对应数字键选词。",
+        4,
+    ),
 ];
 const INVALID: &str = "无法读取配置，请检查 settings.json。原文件已保留。";
 const FAILED: &str = "无法创建设置窗口。";
@@ -50,7 +70,10 @@ impl<'a> Editor<'a> {
             }
         }
         for (id, labels) in [
-            (FIFTH, &["提交当前页首项", "提交全部候选首项", "等待手动选择"][..]),
+            (
+                FIFTH,
+                &["提交当前页首项", "提交全部候选首项", "等待手动选择"][..],
+            ),
             (SIZE, &["1", "2", "3", "4", "5", "6", "7", "8", "9"]),
             (DIRECTION, &["横排", "竖排"]),
         ] {
@@ -68,7 +91,9 @@ impl<'a> Editor<'a> {
         editor.set(MENU, 0);
         editor.page()?;
         editor.populate(original);
-        editor.dialog.text(STATUS, "保存后，请完全退出并重新打开目标应用。");
+        editor
+            .dialog
+            .text(STATUS, "保存后，请完全退出并重新打开目标应用。");
         Ok(editor)
     }
 
@@ -151,7 +176,8 @@ impl<'a> Editor<'a> {
                 if Settings::load(self.path).map_err(|_| INVALID)? != self.original {
                     return Err("配置已在外部修改。请取消并重新打开设置。");
                 }
-                next.save(self.path).map_err(|_| "保存失败，请检查文件权限。")?;
+                next.save(self.path)
+                    .map_err(|_| "保存失败，请检查文件权限。")?;
                 self.original = next;
                 return Ok(true);
             }

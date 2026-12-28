@@ -38,6 +38,8 @@ unsafe extern "system" {
     fn ShowWindow(window: Handle, how: i32) -> i32;
     fn SetDlgItemTextW(window: Handle, id: i32, value: *const u16) -> i32;
     fn SendDlgItemMessageW(window: Handle, id: i32, msg: u32, wp: usize, lp: isize) -> isize;
+    #[cfg(test)]
+    fn PeekMessageW(msg: &mut Message, hwnd: Handle, min: u32, max: u32, mode: u32) -> i32;
     fn GetMessageW(msg: &mut Message, hwnd: Handle, min: u32, max: u32) -> i32;
     fn IsDialogMessageW(hwnd: Handle, msg: &mut Message) -> i32;
     fn TranslateMessage(msg: &Message) -> i32;
@@ -58,7 +60,14 @@ pub(super) fn start() {
 
 pub(super) fn alert(message: &str) {
     // SAFETY: both strings live until the synchronous call returns.
-    unsafe { MessageBoxW(null_mut(), wide(message).as_ptr(), wide("键墨设置").as_ptr(), 16) };
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            wide(message).as_ptr(),
+            wide("键墨设置").as_ptr(),
+            16,
+        )
+    };
 }
 
 unsafe extern "system" fn callback(hwnd: Handle, msg: u32, wp: usize, _: isize) -> isize {
@@ -110,7 +119,9 @@ impl Dialog {
     pub(super) fn add(&self, id: u16, label: &str) -> bool {
         let msg = if id == super::MENU { 0x180 } else { 0x143 };
         // SAFETY: LB_ADDSTRING and CB_ADDSTRING copy the UTF-16 buffer immediately.
-        unsafe { SendDlgItemMessageW(self.0, id.into(), msg, 0, wide(label).as_ptr() as isize) >= 0 }
+        unsafe {
+            SendDlgItemMessageW(self.0, id.into(), msg, 0, wide(label).as_ptr() as isize) >= 0
+        }
     }
 
     pub(super) fn selection(&self, id: u16, value: Option<usize>) -> usize {
@@ -121,7 +132,24 @@ impl Dialog {
         };
         let msg = if value.is_some() { set } else { get };
         // SAFETY: selection and check-state messages take integers, never pointers.
-        unsafe { SendDlgItemMessageW(self.0, id.into(), msg, value.unwrap_or_default(), 0) as usize }
+        unsafe {
+            SendDlgItemMessageW(self.0, id.into(), msg, value.unwrap_or_default(), 0) as usize
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn click(&self, id: u16) -> bool {
+        // SAFETY: BM_CLICK uses no pointer arguments. Bound the test to queued actions.
+        unsafe {
+            SendDlgItemMessageW(self.0, id.into(), 0xf5, 0, 0);
+            let mut msg = Message::default();
+            while PeekMessageW(&mut msg, self.0, ACTION, ACTION, 1) != 0 {
+                if msg.wp == usize::from(id) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub(super) fn next(&self) -> Option<u16> {

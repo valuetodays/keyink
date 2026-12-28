@@ -33,14 +33,44 @@ pub(super) fn build() -> Vec<u32> {
     add(10, LABEL, 0, [12, 11, 70, 14], "键墨  /  设置");
     add(MENU, 0x83, TAB | 0x800101, [12, 31, 73, 116], "");
     add(TITLE, LABEL, 0, [100, 11, 250, 15], "");
-    add(UNIQUE, BUTTON, CHECK, [100, 33, 258, 15], "四码唯一候选自动上屏");
-    add(REMEMBER, BUTTON, CHECK, [100, 57, 258, 15], "按应用记忆中英文状态");
+    add(
+        UNIQUE,
+        BUTTON,
+        CHECK,
+        [100, 33, 258, 15],
+        "四码唯一候选自动上屏",
+    );
+    add(
+        REMEMBER,
+        BUTTON,
+        CHECK,
+        [100, 57, 258, 15],
+        "按应用记忆中英文状态",
+    );
     add(103, LABEL, 0, [100, 84, 69, 14], "第五码");
     add(FIFTH, 0x85, COMBO, [171, 81, 180, 86], "");
-    add(CHINESE, BUTTON, CHECK, [100, 33, 258, 15], "中文模式默认使用中文标点");
+    add(
+        CHINESE,
+        BUTTON,
+        CHECK,
+        [100, 33, 258, 15],
+        "中文模式默认使用中文标点",
+    );
     add(DOT, BUTTON, CHECK, [100, 57, 258, 15], "数字后保留半角点号");
-    add(SHIFT, BUTTON, CHECK, [100, 33, 258, 15], "单按 Shift 切换中英文");
-    add(PERIOD, BUTTON, CHECK, [100, 57, 258, 15], "Ctrl + 句点切换中英文标点");
+    add(
+        SHIFT,
+        BUTTON,
+        CHECK,
+        [100, 33, 258, 15],
+        "单按 Shift 切换中英文",
+    );
+    add(
+        PERIOD,
+        BUTTON,
+        CHECK,
+        [100, 57, 258, 15],
+        "Ctrl + 句点切换中英文标点",
+    );
     add(402, LABEL, 0, [100, 36, 69, 14], "每页候选数");
     add(SIZE, 0x85, COMBO, [171, 33, 110, 146], "");
     add(403, LABEL, 0, [100, 62, 69, 14], "排列方向");

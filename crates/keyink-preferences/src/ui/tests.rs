@@ -8,7 +8,8 @@ fn dialog_round_trip_cancel_reset_and_conflict() {
     let path = dir.join("settings.json");
     let mut ui = Editor::open(&path).unwrap();
     assert_eq!(ui.read().unwrap(), Settings::default());
-    ui.set(UNIQUE, 0);
+    assert!(ui.dialog.click(UNIQUE));
+    assert_eq!(ui.get(UNIQUE), 0);
     ui.set(FIFTH, 2);
     ui.set(REMEMBER, 0);
     for page in 1..=3 {
@@ -36,13 +37,16 @@ fn dialog_round_trip_cancel_reset_and_conflict() {
     };
     assert_eq!(ui.read().unwrap(), expected);
     assert!(!path.exists());
+    assert!(ui.dialog.click(SAVE));
     ui.command(SAVE).unwrap();
     drop(ui);
     assert_eq!(Settings::read(&path).unwrap(), expected);
     let mut ui = Editor::open(&path).unwrap();
     assert_eq!(ui.read().unwrap(), expected);
+    assert!(ui.dialog.click(RESET));
     ui.command(RESET).unwrap();
     assert_eq!(ui.read().unwrap(), Settings::default());
+    assert!(ui.dialog.click(CANCEL));
     assert!(ui.command(CANCEL).unwrap());
     drop(ui);
     assert_eq!(Settings::read(&path).unwrap(), expected);
