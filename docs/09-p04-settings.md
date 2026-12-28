@@ -34,7 +34,7 @@
 
 ## P04.02 Windows 接入
 
-[PR #55](https://github.com/valuetodays/keyink/pull/55) 合并至 `8e4553a4f35624132e85080ab852e3695f43cadc`。PR CI #164 格式检查失败，修复后 [#165](https://github.com/valuetodays/keyink/actions/runs/52290091371) Windows 118/118、Ubuntu 108/108。[独立 Main CI #166](https://github.com/valuetodays/keyink/actions/runs/52290610096)。
+[PR #55](https://github.com/valuetodays/keyink/pull/55) 合并至 `8e4553a4f35624132e85080ab852e3695f43cadc`。PR CI #164 格式检查失败，修复后 [#165](https://github.com/valuetodays/keyink/actions/runs/52290091371) Windows 118/118、Ubuntu 108/108。[独立 Main CI #166](https://github.com/valuetodays/keyink/actions/runs/52290610096) Windows 118/118、Ubuntu 108/108。
 
 - 通过 prepare-trial.ps1 新建的试用目录包含 keyink-settings.exe。配置独立于词库、DLL 和试用目录。修改只影响之后创建的处理器，请完全退出并重开目标应用。没有热重载或图形设置页。
 - 自动加载在后台一次性读取本机固定盘上的配置。读取失败或内容错误则整份回退到默认值，不改坏文件。显式绑定快照的 P03 诊断回放固定手动上屏、竖排，隔离用户偏好。
@@ -44,4 +44,4 @@
 
 ### 可重放验收
 
-`bash scripts/verify.sh` 在 Windows 隔离当前用户目录，使用合成快照、真实 DLL 与隐藏编辑框。每轮分别测试缺文件、自定义配置、非法页大小。默认 QVLF 单候选直接提交，AAAA 七候选翻页后 Q 提交第六项，横排高度不变。自定义手动提交、每页四项、竖排及 first 时，末页高度缩小，第五码提交第一项。对照数字后点号、Ctrl + 句点、Shift 与焦点恢复。坏文件须保留原样并使用默认行为。桌面应用、真实多屏缩放、完整词库复测另记。
+`bash scripts/verify.sh` 在 Windows 隔离当前用户目录，使用合成快照、真实 DLL 与隐藏编辑框。每轮分别测试缺文件、自定义配置、非法页大小。默认 QVLF 单候选直接提交，AAAA 七候选翻页后 Q 提交第六项，横排高度不变。自定义手动提交、每页四项、竖排及 first 时，末页高度缩小，第五码提交第一项。对照数字后点号、Ctrl + 句点、Shift 与焦点恢复。坏文件须保留原样并使用默认行为。第四组开启 wait、每页九项、英文标点，关闭语言记忆，验证第五码保留候选、第七项可选、组合加半角逗号、失焦后恢复中文。桌面应用、真实多屏缩放、完整词库复测另记。

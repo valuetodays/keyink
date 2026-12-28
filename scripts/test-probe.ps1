@@ -99,9 +99,11 @@ try {
             if ([IO.File]::ReadAllText($settingsFile) -cne $invalid) {
                 throw 'Bad settings overwritten'
             }
+            [IO.File]::WriteAllText($settingsFile, '{"version":1,"page_size":9,"fifth_key":"wait","chinese_punctuation":false,"remember_language_per_app":false}')
+            [ProbeCheck]::RunSettings($copy, $service, 4)
             [IO.File]::WriteAllText($settingsFile, $savedSettings)
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
-            Write-Output "P04.02 profile=$profile default/custom/invalid OK"
+            Write-Output "P04.02 profile=$profile default/custom/invalid/wait OK"
             Write-Output "HOSTS profile=$profile replacement/fallback/unavailable/survivor OK"
             [ProbeCheck]::RunAutomatic($copy, $service, '急转')
             Write-TestSnapshot $activeFile "keyink-v1`nqvlf`t键墨`t急转`n"

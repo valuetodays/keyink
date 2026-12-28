@@ -528,6 +528,28 @@ public static class ProbeCheck {
         }
         try {
             State();
+            if (settingsCase == 4) {
+                Mark('.', false);
+                foreach (char key in "AAAAQ") {
+                    press(key);
+                }
+                Panel(ctx, true);
+                Check(ctx.Writes == 0, "wait preserves candidates");
+                press(55);
+                Check(ctx.Written == "庚", "select item seven");
+                foreach (char key in "AAAA") {
+                    press(key);
+                }
+                Mark(',', true);
+                Check(ctx.Written == "庚甲,", "ASCII mark with composition");
+                Begin();
+                End(true);
+                Pass(65, "English until blur");
+                Check(focus(sink, 0) == 0 && focus(sink, 1) == 0, "forget language");
+                press(65);
+                press(27);
+                return;
+            }
             if (settingsCase != 0) {
                 bool custom = settingsCase == 2;
                 foreach (char key in "QVLF") {
