@@ -113,7 +113,9 @@ impl Settings {
         fs::create_dir_all(parent).map_err(|_| "Cannot create settings directory")?;
         let temp = parent.join(format!(".keyink-{}.tmp", std::process::id()));
         let mut file = File::create_new(&temp).map_err(|_| "Cannot create temporary file")?;
-        let written = file.write_all(json.as_bytes()).and_then(|_| file.sync_all());
+        let written = file
+            .write_all(json.as_bytes())
+            .and_then(|_| file.sync_all());
         drop(file);
         if written.and_then(|_| fs::rename(&temp, path)).is_err() {
             let _ = fs::remove_file(temp);

@@ -23,7 +23,8 @@ fn run() -> Result<(), &'static str> {
         (Some("export"), Some(path)) => {
             let json = Settings::load(&user_path()?)?.json()?;
             let mut out = File::create_new(path).map_err(|_| "Choose a new file")?;
-            out.write_all(json.as_bytes()).map_err(|_| "Export failed")?;
+            out.write_all(json.as_bytes())
+                .map_err(|_| "Export failed")?;
         }
         _ => return Err("Expected show, reset, check FILE, import FILE or export FILE"),
     }
