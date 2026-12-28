@@ -2,6 +2,9 @@ using System;
 using System.Runtime.InteropServices;
 
 public static class ProbeCheck {
+    // Only the disposable child host installs a checkpoint.
+    public static Action PendingCheckpoint { get; set; }
+
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int CanUnload();
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -540,6 +543,8 @@ public static class ProbeCheck {
             var notify = Slot<FocusCall>(sink, 3);
             var up = Slot<KeyCall>(sink, 7);
             Panel(ctx, false);
+            Check(test(sink, ptr, (UIntPtr)32, IntPtr.Zero, out int idle) == 0 && idle == 0
+                && ctx.Retained == IntPtr.Zero && ctx.Writes == 0, "clean host entry");
             ctx.Missing = true;
             Press(65);
             Panel(ctx, false);
@@ -737,6 +742,8 @@ public static class ProbeCheck {
             Press(50);
             Press(65);
             Panel(ctx, true);
+            Check(ctx.Retained != IntPtr.Zero, "pending request before restart");
+            PendingCheckpoint?.Invoke();
             restart();
             Check(manager.Current == sink, "same processor reactivated");
             Panel(ctx, false);
