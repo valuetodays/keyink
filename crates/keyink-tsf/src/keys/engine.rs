@@ -164,7 +164,8 @@ impl Engine {
             return;
         }
         if let Some(pos) = layout {
-            self.popup = crate::popup::Popup::refresh(previous, &panel, pos.rect, pos.dpi, &self.settings);
+            self.popup =
+                crate::popup::Popup::refresh(previous, &panel, pos.rect, pos.dpi, &self.settings);
         } else if !release {
             self.retry = Some(vk);
         }

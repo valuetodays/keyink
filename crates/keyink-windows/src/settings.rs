@@ -68,7 +68,9 @@ impl TryFrom<String> for Color {
         }
         if let Some(hex) = value.strip_prefix('#') {
             if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return u32::from_str_radix(hex, 16).map(Self::Rgb).map_err(|_| "Invalid RGB");
+                return u32::from_str_radix(hex, 16)
+                    .map(Self::Rgb)
+                    .map_err(|_| "Invalid RGB");
             }
         }
         Err("Expected auto or #RRGGBB")

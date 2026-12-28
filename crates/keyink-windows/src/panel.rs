@@ -46,7 +46,14 @@ pub fn place(caret: Rect, work: Rect, dpi: u32, rows: usize) -> Option<Rect> {
 }
 
 pub fn layout(caret: Rect, work: Rect, dpi: u32, lines: usize, horizontal: bool) -> Option<Rect> {
-    styled(caret, work, dpi, lines, horizontal, &crate::settings::Settings::default())
+    styled(
+        caret,
+        work,
+        dpi,
+        lines,
+        horizontal,
+        &crate::settings::Settings::default(),
+    )
 }
 
 pub fn styled(

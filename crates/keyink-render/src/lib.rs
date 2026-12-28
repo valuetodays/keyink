@@ -107,7 +107,8 @@ fn rgb(color: Color, fallback: u32) -> u32 {
 }
 
 fn ink(background: u32) -> u32 {
-    let light = (background & 255) * 299 + ((background >> 8) & 255) * 587 + (background >> 16) * 114;
+    let light =
+        (background & 255) * 299 + ((background >> 8) & 255) * 587 + (background >> 16) * 114;
     match light {
         0..=127499 => 0xffffff,
         _ => 0,
@@ -117,7 +118,14 @@ fn ink(background: u32) -> u32 {
 fn palette(s: &Settings) -> [u32; 4] {
     let (base, text, accent, selected) = match s.theme {
         // SAFETY: read system window and selection colors without owning any handles.
-        Theme::System => unsafe { (GetSysColor(5), GetSysColor(8), GetSysColor(13), GetSysColor(14)) },
+        Theme::System => unsafe {
+            (
+                GetSysColor(5),
+                GetSysColor(8),
+                GetSysColor(13),
+                GetSysColor(14),
+            )
+        },
         Theme::Light => (0xffffff, 0x30251e, 0x9a6020, 0xffffff),
         Theme::Dark => (0x302620, 0xf5f3ef, 0xefd29b, 0x201a14),
     };
@@ -261,9 +269,18 @@ impl Popup {
             let h = rect.bottom - rect.top;
             let bitmap = render(&panel, w, h, dpi, s)?;
             let hwnd = CreateWindowExW(
-                0, wide("STATIC").as_ptr(), std::ptr::null(), 0x5000000e,
-                (work.right - w) / 2, (work.bottom - h) / 2, w, h,
-                parent, null_mut(), null_mut(), null_mut(),
+                0,
+                wide("STATIC").as_ptr(),
+                std::ptr::null(),
+                0x5000000e,
+                (work.right - w) / 2,
+                (work.bottom - h) / 2,
+                w,
+                h,
+                parent,
+                null_mut(),
+                null_mut(),
+                null_mut(),
             );
             if hwnd.is_null() {
                 return None;
@@ -303,7 +320,14 @@ impl Popup {
             if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
                 return None;
             }
-            let rect = styled(caret, info.work, dpi, panel.lines().len(), s.orientation == Orientation::Horizontal, s)?;
+            let rect = styled(
+                caret,
+                info.work,
+                dpi,
+                panel.lines().len(),
+                s.orientation == Orientation::Horizontal,
+                s,
+            )?;
             let (x, y) = (rect.left, rect.top);
             let (w, h) = (rect.right - x, rect.bottom - y);
             let bitmap = render(panel, w, h, dpi, s)?;

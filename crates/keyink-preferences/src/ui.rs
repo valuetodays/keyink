@@ -4,7 +4,9 @@ mod template;
 #[cfg(test)]
 mod tests;
 
-use keyink_windows::settings::{Color, FifthKey, FontFamily, Orientation, Settings, Theme, user_path};
+use keyink_windows::settings::{
+    Color, FifthKey, FontFamily, Orientation, Settings, Theme, user_path,
+};
 use native::Dialog;
 use std::path::Path;
 
@@ -136,9 +138,21 @@ const PAGES: [(&str, &str, &str); 7] = [
         "candidate",
         "每页最多显示 9 项。可按对应数字键选词。",
     ),
-    ("外观 · 字体", "appearance", "字号为 96 DPI 下的像素值。下方为示例预览，空间不足时缩小。"),
-    ("外观 · 颜色", "appearance", "输入 auto 跟随主题，或 #RRGGBB 自定义颜色。"),
-    ("外观 · 布局", "appearance", "圆角和内边距随 DPI 缩放，0 表示不使用圆角或垂直留白。"),
+    (
+        "外观 · 字体",
+        "appearance",
+        "字号为 96 DPI 下的像素值。下方为示例预览，空间不足时缩小。",
+    ),
+    (
+        "外观 · 颜色",
+        "appearance",
+        "输入 auto 跟随主题，或 #RRGGBB 自定义颜色。",
+    ),
+    (
+        "外观 · 布局",
+        "appearance",
+        "圆角和内边距随 DPI 缩放，0 表示不使用圆角或垂直留白。",
+    ),
 ];
 const INVALID: &str = "无法读取配置，请检查 settings.json。原文件已保留。";
 const FAILED: &str = "无法创建设置窗口。";
@@ -210,7 +224,9 @@ impl<'a> Editor<'a> {
 
     fn get(&self, id: u16) -> usize {
         if matches!(id, BG..=ACCENT) {
-            return Color::try_from(self.dialog.value(id)).map(color_index).unwrap_or(usize::MAX);
+            return Color::try_from(self.dialog.value(id))
+                .map(color_index)
+                .unwrap_or(usize::MAX);
         }
         self.dialog.selection(id, None)
     }
@@ -228,7 +244,9 @@ impl<'a> Editor<'a> {
                     return Err(FAILED);
                 }
             }
-            next = previous.map(category).unwrap_or_else(|| selected.min(PAGES.len() - 1));
+            next = previous
+                .map(category)
+                .unwrap_or_else(|| selected.min(PAGES.len() - 1));
             if selected == usize::MAX {
                 next = 0;
             }
@@ -354,7 +372,9 @@ impl<'a> Editor<'a> {
             },
             font_family: *FontFamily::ALL.get(self.get(FONT)).ok_or(FAILED)?,
             font_size: 12 + self.dimension(POINTS)?,
-            theme: *[Theme::System, Theme::Light, Theme::Dark].get(self.get(THEME)).ok_or(FAILED)?,
+            theme: *[Theme::System, Theme::Light, Theme::Dark]
+                .get(self.get(THEME))
+                .ok_or(FAILED)?,
             background: color(self.get(BG))?,
             text: color(self.get(FG))?,
             highlight: color(self.get(ACCENT))?,
