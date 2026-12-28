@@ -18,7 +18,9 @@ entries_sha256 = "{digest:x}"
 }
 
 fn failure(data: &[u8]) -> (Issue, usize) {
-    let err = Package::parse(manifest(data).as_bytes(), data).err().unwrap();
+    let err = Package::parse(manifest(data).as_bytes(), data)
+        .err()
+        .unwrap();
     (err.issue, err.line)
 }
 
@@ -57,7 +59,8 @@ fn reject_unsafe_names_and_incompatible_formats() {
 
 #[test]
 fn preserve_whitespace_report_duplicates_and_deferred_codes() {
-    let data = "\u{feff}code\ttext\tweight\r\nab\t C++ \t9\r\nab\t C++ \t7\r\nab\t乙\t0\r\n\t键墨\t1";
+    let data =
+        "\u{feff}code\ttext\tweight\r\nab\t C++ \t9\r\nab\t C++ \t7\r\nab\t乙\t0\r\n\t键墨\t1";
     let pkg = Package::parse(manifest(data.as_bytes()).as_bytes(), data.as_bytes()).unwrap();
     assert_eq!(pkg.entries()[0].text, " C++ ");
     assert_eq!(pkg.entries()[3].code, None);
@@ -70,7 +73,13 @@ fn preserve_whitespace_report_duplicates_and_deferred_codes() {
 
 #[test]
 fn fail_whole_import_with_line_and_no_input_in_error() {
-    for row in ["z\t甲\t3", "a\t甲\t-1", "a\t甲\t2\tx", "a\t甲\0\t2", "a\t \t1"] {
+    for row in [
+        "z\t甲\t3",
+        "a\t甲\t-1",
+        "a\t甲\t2\tx",
+        "a\t甲\0\t2",
+        "a\t \t1",
+    ] {
         let text = format!("code\ttext\tweight\na\t乙\t0\n{row}");
         assert_eq!(failure(text.as_bytes()), (Issue::Row, 3));
     }
@@ -84,6 +93,8 @@ fn enforce_size_and_field_limits() {
     let data = format!("code\ttext\tweight\na\t{}\t1", "甲".repeat(257));
     assert_eq!(failure(data.as_bytes()), (Issue::Row, 2));
     let bytes = vec![0; 8 * 1024 * 1024 + 1];
-    let err = Package::parse(manifest(DATA).as_bytes(), &bytes).err().unwrap();
+    let err = Package::parse(manifest(DATA).as_bytes(), &bytes)
+        .err()
+        .unwrap();
     assert_eq!(err.issue, Issue::Limit);
 }

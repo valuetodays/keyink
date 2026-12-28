@@ -80,7 +80,9 @@ fn valid_id(id: &str) -> bool {
         && !device.is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
         && id.len() <= 64
         && id.starts_with(|c: char| c.is_ascii_lowercase())
-        && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 
 fn valid_version(version: &str) -> bool {
@@ -173,7 +175,10 @@ impl Package {
         let raw = utf8(manifest)?;
         let table = raw.parse::<toml::Table>().map_err(|e| {
             let line = e.span().map_or(0, |s| {
-                1 + raw.as_bytes()[..s.start].iter().filter(|&&b| b == b'\n').count()
+                1 + raw.as_bytes()[..s.start]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count()
             });
             Error {
                 issue: Issue::Manifest,
@@ -191,7 +196,10 @@ impl Package {
         let id = get("id")?;
         let version = get("version")?;
         if table.len() != 7
-            || table.get("format_version").and_then(toml::Value::as_integer) != Some(1)
+            || table
+                .get("format_version")
+                .and_then(toml::Value::as_integer)
+                != Some(1)
             || get("schema")? != "wubi86"
             || !valid_id(id)
             || !valid_version(version)
@@ -236,7 +244,9 @@ impl Package {
                 summary.pending += 1;
                 continue;
             };
-            let texts = groups.entry(code).or_insert_with(std::collections::BTreeSet::new);
+            let texts = groups
+                .entry(code)
+                .or_insert_with(std::collections::BTreeSet::new);
             if !texts.insert(&entry.text) {
                 summary.duplicates += 1;
             }
