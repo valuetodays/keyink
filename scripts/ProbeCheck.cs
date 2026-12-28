@@ -491,7 +491,7 @@ public static class ProbeCheck {
             Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
             if (publish != null) {
                 var testUp = Slot<KeyCall>(sink, 5);
-                var up = Slot<KeyCall>(sink, 7);
+                var pendingUp = Slot<KeyCall>(sink, 7);
                 string host = "";
                 void ReadBack(string expected, int writes) {
                     var actual = new System.Text.StringBuilder(32);
@@ -506,14 +506,14 @@ public static class ProbeCheck {
                     if (host.Length == 4) {
                         publish();
                     }
-                    Check(down(sink, ptr, vk, IntPtr.Zero, out int eaten) == 0
-                        && eaten == 0, "pending down");
+                    Check(down(sink, ptr, vk, IntPtr.Zero, out int pendingEaten) == 0
+                        && pendingEaten == 0, "pending down");
                     char letter = char.ToLowerInvariant(key);
                     SendMessageW(ctx.Window, 0x0102, (IntPtr)(int)letter, (IntPtr)1);
                     host += letter;
                     Check(testUp(sink, ptr, vk, IntPtr.Zero, out int predictedUp) == 0
-                        && predictedUp == 0 && up(sink, ptr, vk, IntPtr.Zero, out int released) == 0
-                        && released == 0, "pending up");
+                        && predictedUp == 0 && pendingUp(sink, ptr, vk, IntPtr.Zero, out int pendingReleased) == 0
+                        && pendingReleased == 0, "pending up");
                     ReadBack(host, 0);
                 }
                 foreach (char key in "VLF ") {
