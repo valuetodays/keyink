@@ -1,5 +1,6 @@
 //! One composition per editing context, with an immutable dictionary view.
 use crate::composition::{Buffer, Change, Input};
+use crate::routing::{Language, Marks, Switch};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -16,6 +17,10 @@ pub enum Event {
     Next,
     /// One-based position on the visible page. Space maps to Select(1).
     Select(usize),
+    Toggle(Switch),
+    Original,
+    Mark(char, Marks),
+    Shortcut,
 }
 
 /// An opaque identity, never a candidate string or a process-global number.
@@ -42,6 +47,8 @@ pub enum Outcome {
     Full(char),
     Busy(Event),
     Submit(Ticket),
+    Switched(Language),
+    Unresolved(Event),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,6 +91,7 @@ pub struct Policy {
 
 struct Pending {
     next: Option<char>,
+    switch_after: bool,
     ticket: Ticket,
     text: String,
 }
@@ -97,6 +105,7 @@ pub struct Session<D> {
     pending: Option<Pending>,
     policy: Policy,
     empty: EmptyCode,
+    language: Language,
 }
 
 impl<D: Snapshot> Session<D> {
@@ -112,6 +121,7 @@ impl<D: Snapshot> Session<D> {
     ) -> Self {
         Self {
             empty,
+            language: Language::Chinese,
             latest: snapshot,
             active: None,
             buffer: Buffer::default(),
@@ -154,19 +164,48 @@ impl<D: Snapshot> Session<D> {
         self.start = 0;
     }
 
+    pub fn language(&self) -> Language {
+        self.language
+    }
+
     pub fn handle(&mut self, event: Event) -> Outcome {
-        if event == Event::Edit(Input::Escape) && self.active.is_some() {
+        if event == Event::Shortcut {
+            self.reset_context();
+            return Outcome::Pass;
+        }
+        if self.language == Language::English {
+            if matches!(event, Event::Toggle(_)) {
+                self.language = Language::Chinese;
+                return Outcome::Switched(self.language);
+            }
+            return Outcome::Pass;
+        }
+        let composing = self.active.is_some() || self.pending.is_some();
+        if event == Event::Edit(Input::Escape) && composing {
             self.reset_context();
             return Outcome::Cleared;
         }
         if self.pending.is_some() {
             return Outcome::Busy(event);
         }
-        if self.active.is_none() && !matches!(event, Event::Edit(_)) {
-            return Outcome::Pass;
-        }
         match event {
+            Event::Toggle(Switch::Original) if self.active.is_some() => {
+                self.request(self.code().to_owned(), None, true)
+            }
+            Event::Toggle(_) => {
+                self.reset_context();
+                self.language = Language::English;
+                Outcome::Switched(self.language)
+            }
+            Event::Mark(_, _) if self.active.is_some() => Outcome::Unresolved(event),
+            Event::Mark(key, style) => match style.translate(key) {
+                Some(mark) => self.submit(mark.to_string(), None),
+                None => Outcome::Pass,
+            },
             Event::Edit(input) => self.edit(input),
+            _ if self.active.is_none() => Outcome::Pass,
+            Event::Original => self.submit(self.code().to_owned(), None),
+            Event::Shortcut => Outcome::Pass,
             Event::Select(position) => self.select(position),
             Event::Previous => {
                 if self.start == 0 {
@@ -239,8 +278,13 @@ impl<D: Snapshot> Session<D> {
     }
 
     fn submit(&mut self, text: String, next: Option<char>) -> Outcome {
+        self.request(text, next, false)
+    }
+
+    fn request(&mut self, text: String, next: Option<char>, switch_after: bool) -> Outcome {
         let ticket = Ticket(Arc::new(()));
         self.pending = Some(Pending {
+            switch_after,
             ticket: ticket.clone(),
             text,
             next,
@@ -262,6 +306,9 @@ impl<D: Snapshot> Session<D> {
             return pending.next.map_or(Commit::Rejected, Commit::Unconsumed);
         }
         self.reset_context();
+        if pending.switch_after {
+            self.language = Language::English;
+        }
         if let Some(c) = pending.next {
             // Full(c) guarantees one valid letter. Use the latest snapshot.
             self.edit(Input::Letter(c));
