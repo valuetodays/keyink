@@ -201,3 +201,5 @@ Windows 合成回放在正式 DLL 中打开五项首页，移动光标切到一�
 scripts/test-probe.ps1 在临时目录使用 Debug 和 Release 原生 DLL，省略手工绑定，回放 qvlf 的基础、扩展与摘要损坏回退。文件缺失、损坏且基础表重复编码时检查透传。scripts/test-full-dictionary.ps1 提供固定原表专项入口。真实桌面、跨进程热更新、安装器及首键延迟仍待验证。
 
 [CI #123](https://github.com/valuetodays/keyink/actions/runs/52264596707) 两平台在 replay 摘要写入的格式检查处停止，已按 rustfmt 输出调整，未计作功能通过。
+
+[CI #124](https://github.com/valuetodays/keyink/actions/runs/52264746683) Rust 测试通过，Windows 回放宿主局部变量重名导致 CS0136，重命名后重跑，并补充超限文件场景。

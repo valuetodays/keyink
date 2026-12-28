@@ -51,7 +51,14 @@ try {
             [ProbeCheck]::RunAutomatic($copy, $service, '急转')
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t甲`nqvlf`t乙`n"
             [ProbeCheck]::RunAutomatic($copy, $service, '')
-            Write-Output "P03.07A profile=$profile missing/base/active/digest-fallback/malformed OK"
+            $oversize = [IO.File]::Create($activeFile)
+            try {
+                $oversize.SetLength(8MB + 33)
+            } finally {
+                $oversize.Dispose()
+            }
+            [ProbeCheck]::RunAutomatic($copy, $service, '')
+            Write-Output "P03.07A profile=$profile missing/base/active/digest-fallback/malformed/oversize OK"
         }
     } finally {
         if (Test-Path -LiteralPath $temp) {

@@ -493,8 +493,8 @@ public static class ProbeCheck {
                 if (automatic.Length == 0) {
                     Check(test(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int predicted) == 0
                         && predicted == 0, "unavailable prediction");
-                    Check(down(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int eaten) == 0
-                        && eaten == 0 && ctx.Writes == 0, "unavailable pass-through");
+                    Check(down(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int passedKey) == 0
+                        && passedKey == 0 && ctx.Writes == 0, "unavailable pass-through");
                 } else {
                     foreach (char key in "QVLF") {
                         Press(key);
