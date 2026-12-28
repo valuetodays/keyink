@@ -55,7 +55,7 @@ fn main() {
     for key in "vlf".chars() {
         s.handle(Event::Edit(Input::Letter(key)));
     }
-    assert!(s.page() == original[..1]);
+    assert!(s.page().len() == 1 && original.starts_with(s.page()));
     s.handle(Event::Edit(Input::Escape));
     for key in "qvlf".chars() {
         s.handle(Event::Edit(Input::Letter(key)));

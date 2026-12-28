@@ -81,7 +81,10 @@ impl Store {
             let Some(name) = name.to_str() else {
                 continue;
             };
-            if let Some(n) = name.strip_prefix("gen-").and_then(|s| s.parse::<u64>().ok()) {
+            if let Some(n) = name
+                .strip_prefix("gen-")
+                .and_then(|s| s.parse::<u64>().ok())
+            {
                 if name == format!("gen-{n}") {
                     ids.push(n);
                 }
