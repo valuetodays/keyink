@@ -162,8 +162,8 @@ pub struct Popup {
 }
 
 impl Popup {
-    /// Replace the previous popup by dropping it before requesting a new one.
-    pub fn show(panel: &Panel, caret: Rect, dpi: u32) -> Option<Self> {
+    /// Consume the old popup so any failed refresh also removes stale content.
+    pub fn refresh(previous: Option<Self>, panel: &Panel, caret: Rect, dpi: u32) -> Option<Self> {
         // SAFETY: system class only, no callback into Rust. All strings remain
         // valid through their calls. No activation, taskbar entry or caption.
         unsafe {
@@ -183,25 +183,36 @@ impl Popup {
             let (x, y) = (rect.left, rect.top);
             let (w, h) = (rect.right - x, rect.bottom - y);
             let bitmap = render(panel, w, h, dpi)?;
-            let hwnd = CreateWindowExW(
-                0x0800_0080,
-                wide("STATIC").as_ptr(),
-                std::ptr::null(),
-                0x8000_000e,
-                x,
-                y,
-                w,
-                h,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                null_mut(),
-            );
-            if hwnd.is_null() {
-                return None;
-            }
-            let popup = Self { hwnd, bitmap };
-            SendMessageW(hwnd, 0x0172, 0, popup.bitmap.0 as isize);
+            let popup = if let Some(mut existing) = previous {
+                // Replace only after rendering. STATIC may return its own copy.
+                let old = SendMessageW(existing.hwnd, 0x0172, 0, bitmap.0 as isize) as Handle;
+                if !old.is_null() && old != existing.bitmap.0 {
+                    DeleteObject(old);
+                }
+                existing.bitmap = bitmap;
+                existing
+            } else {
+                let hwnd = CreateWindowExW(
+                    0x0800_0080,
+                    wide("STATIC").as_ptr(),
+                    std::ptr::null(),
+                    0x8000_000e,
+                    x,
+                    y,
+                    w,
+                    h,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                );
+                if hwnd.is_null() {
+                    return None;
+                }
+                SendMessageW(hwnd, 0x0172, 0, bitmap.0 as isize);
+                Self { hwnd, bitmap }
+            };
+            let hwnd = popup.hwnd;
             // HWND_TOPMOST, SWP_NOACTIVATE | SWP_SHOWWINDOW.
             if SendMessageW(hwnd, 0x0173, 0, 0) == 0
                 || SetWindowPos(hwnd, -1isize as Handle, x, y, w, h, 0x50) == 0
@@ -288,7 +299,7 @@ mod tests {
             let y = work.bottom - 32;
             for dpi in [96, 144] {
                 let panel = driver.panel(&focus).unwrap();
-                let popup = Popup::show(&panel, Rect::new(x, y, x, y + 20), dpi).unwrap();
+                let popup = Popup::refresh(None, &panel, Rect::new(x, y, x, y + 20), dpi).unwrap();
                 let hwnd = popup.hwnd;
                 assert_ne!(IsWindowVisible(hwnd), 0);
                 assert_eq!(GetWindowTextLengthW(hwnd), 0);

@@ -122,7 +122,7 @@ impl Engine {
         }
         let epoch = keys.epoch.load(Ordering::Acquire);
         self.retry = None;
-        self.popup = None;
+        let previous = self.popup.take();
         let Some((id, focus)) = &self.document else {
             return;
         };
@@ -146,7 +146,7 @@ impl Engine {
             return;
         }
         if let Some(pos) = layout {
-            self.popup = crate::popup::Popup::show(&panel, pos.rect, pos.dpi);
+            self.popup = crate::popup::Popup::refresh(previous, &panel, pos.rect, pos.dpi);
         } else if !release {
             self.retry = Some(vk);
         }

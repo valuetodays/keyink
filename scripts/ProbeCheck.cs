@@ -186,6 +186,7 @@ public static class ProbeCheck {
         public int V1() => -1;
         public bool Missing, Clipped;
         public int Offset, Extents;
+        public IntPtr VisiblePanel;
         public Action DuringExtent;
         public int Extent(uint cookie, IntPtr range, out Box rect, out int clipped) {
             Extents++;
@@ -448,11 +449,13 @@ public static class ProbeCheck {
     private static Box Panel(Context ctx, bool visible) {
         int count = 0;
         Box bounds = default;
+        ctx.VisiblePanel = IntPtr.Zero;
         EnumThreadWindows(GetCurrentThreadId(), (window, _) => {
             var name = new System.Text.StringBuilder(32);
             if (IsWindowVisible(window) && GetClassName(window, name, 32) == 6
                 && name.ToString().Equals("Static", StringComparison.OrdinalIgnoreCase)
                 && GetWindowRect(window, out bounds)) {
+                ctx.VisiblePanel = window;
                 count++;
             }
             return true;
@@ -545,11 +548,22 @@ public static class ProbeCheck {
             Check(up(sink, ptr, (UIntPtr)65, IntPtr.Zero, out int released) == 0
                 && released == 0 && ctx.Extents == before + 1, "layout retry");
             Box first = Panel(ctx, true);
+            IntPtr original = ctx.VisiblePanel;
             ctx.Offset = 40;
             Press(34);
             Box last = Panel(ctx, true);
             Check(last.Left == first.Left + 40 && last.Bottom - last.Top < first.Bottom - first.Top,
                 "page size and caret move");
+            Check(original != IntPtr.Zero && ctx.VisiblePanel == original, "same popup after page");
+            for (int i = 0; i < 20; i++) {
+                Press(33);
+                Box large = Panel(ctx, true);
+                Check(ctx.VisiblePanel == original && large.Bottom == first.Bottom, "reuse large");
+                Press(34);
+                Box small = Panel(ctx, true);
+                Check(ctx.VisiblePanel == original && small.Bottom == last.Bottom, "reuse small");
+            }
+            Console.WriteLine("P03.05D same HWND across 41 page changes OK");
             ctx.Clipped = true;
             Press(33);
             Panel(ctx, false);
