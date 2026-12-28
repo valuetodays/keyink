@@ -2,6 +2,7 @@
 param([Parameter(Mandatory)][string]$Source)
 $ErrorActionPreference = 'Stop'
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$owned = $false
 $dir = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 Write-Output "INDEX start=$([DateTimeOffset]::UtcNow.ToString('o'))"
 function Read-Checkpoint($proc) {
@@ -72,21 +73,30 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'Pack failed'
     }
+    $owned = $true
     $paths = @{ text = Join-Path $dir 'keyink-base.snapshot'; index = Join-Path $dir 'trial.bin' }
+    $paths.lazy = $paths.text
     & $exe build $paths.text $paths.index
     if ($LASTEXITCODE -ne 0) {
         throw 'Comparison failed'
     }
     Write-Output "INDEX bytes text=$((Get-Item $paths.text).Length) index=$((Get-Item $paths.index).Length)"
     $rows = foreach ($n in 1..20) {
-        $order = if ($n % 2) { 'text','index' } else { 'index','text' }
+        $order = switch ($n % 6) {
+            0 { 'text','lazy','index' }
+            1 { 'index','lazy','text' }
+            2 { 'lazy','text','index' }
+            3 { 'index','text','lazy' }
+            4 { 'text','index','lazy' }
+            5 { 'lazy','index','text' }
+        }
         foreach ($mode in $order) {
             $sample = Measure-Load $mode $paths[$mode]
             Write-Host "INDEX run=$n $sample"
             $sample
         }
     }
-    foreach ($mode in 'text','index') {
+    foreach ($mode in 'text','lazy','index') {
         foreach ($metric in 'load_us','query_ns','private_kib','working_kib') {
             $v = @($rows | Where-Object mode -eq $mode | ForEach-Object { $_.$metric } | Sort-Object)
             if ($v.Count -ne 20) {
@@ -96,7 +106,7 @@ try {
         }
     }
 } finally {
-    if (Test-Path -LiteralPath $dir) {
+    if ($owned -and (Test-Path -LiteralPath $dir)) {
         Remove-Item -LiteralPath $dir -Recurse -Force
     }
     $clock.Stop()

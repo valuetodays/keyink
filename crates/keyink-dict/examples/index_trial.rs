@@ -82,6 +82,76 @@ fn number(bytes: &[u8]) -> Option<usize> {
     Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
 }
 
+fn validate<'a>(row: &'a str, seen: &mut Vec<&'a str>) -> Option<()> {
+    seen.clear();
+    for item in row.split('\t') {
+        let invalid = item.trim().is_empty() || item.chars().any(char::is_control);
+        if invalid || item.chars().count() > 256 {
+            return None;
+        }
+        seen.push(item);
+    }
+    seen.sort_unstable();
+    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    Some(())
+}
+
+// Control: identical v1 file with offsets built at load instead of pack time.
+struct LazyText {
+    bytes: Vec<u8>,
+    rows: Vec<([u8; 4], u32, u32)>,
+    cache: Vec<OnceLock<Vec<String>>>,
+}
+
+impl LazyText {
+    fn open(bytes: Vec<u8>) -> Option<Self> {
+        let body = checked(&bytes)?;
+        if !body.ends_with(b"\n") || body.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        let mut lines = std::str::from_utf8(body).ok()?.lines();
+        if lines.next()? != "keyink-v1" {
+            return None;
+        }
+        let mut seen = Vec::new();
+        let mut rows = Vec::with_capacity(body.iter().filter(|&&b| b == b'\n').count() - 1);
+        for line in lines {
+            let (code, items) = line.split_once('\t')?;
+            validate(items, &mut seen)?;
+            let start = items.as_ptr() as usize - bytes.as_ptr() as usize;
+            rows.push((key(code)?, start as u32, (start + items.len()) as u32));
+        }
+        rows.sort_unstable_by_key(|row| row.0);
+        if rows.is_empty() || rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
+        Some(Self {
+            bytes,
+            cache: (0..rows.len()).map(|_| OnceLock::new()).collect(),
+            rows,
+        })
+    }
+
+    fn lookup(&self, code: &str) -> &[String] {
+        let Some(raw) = key(code) else {
+            return &[];
+        };
+        let Ok(i) = self.rows.binary_search_by_key(&raw, |row| row.0) else {
+            return &[];
+        };
+        self.cache[i].get_or_init(|| {
+            let (_, start, end) = self.rows[i];
+            std::str::from_utf8(&self.bytes[start as usize..end as usize])
+                .unwrap()
+                .split('\t')
+                .map(str::to_owned)
+                .collect()
+        })
+    }
+}
+
 struct Index {
     bytes: Vec<u8>,
     cache: Vec<OnceLock<Vec<String>>>,
@@ -110,20 +180,7 @@ impl Index {
             }
             previous = raw;
             let end = number(&row[4..])?;
-            seen.clear();
-            for item in pool.get(start..end)?.split('\t') {
-                if item.trim().is_empty()
-                    || item.chars().any(char::is_control)
-                    || item.chars().count() > 256
-                {
-                    return None;
-                }
-                seen.push(item);
-            }
-            seen.sort_unstable();
-            if seen.windows(2).any(|pair| pair[0] == pair[1]) {
-                return None;
-            }
+            validate(pool.get(start..end)?, &mut seen)?;
             start = end;
         }
         if start != pool.len() {
@@ -208,6 +265,7 @@ fn checkpoint() -> Option<()> {
 enum Table {
     Text(Map),
     Binary(Index),
+    Lazy(LazyText),
 }
 
 fn run() -> Option<()> {
@@ -218,7 +276,11 @@ fn run() -> Option<()> {
         let data = text(&source)?;
         let bytes = encode(&data);
         let index = Index::open(bytes)?;
-        if !equivalent(&data, &index) {
+        let lazy = LazyText::open(read(&source, 8 * 1024 * 1024 + 32)?)?;
+        if !equivalent(&data, &index)
+            || lazy.rows.len() != data.len()
+            || data.iter().any(|(k, v)| lazy.lookup(k) != v.as_slice())
+        {
             return None;
         }
         let mut file = File::create_new(args.next()?).ok()?;
@@ -231,6 +293,7 @@ fn run() -> Option<()> {
     checkpoint()?;
     let begin = Instant::now();
     let table = match mode.as_str() {
+        "lazy" => Table::Lazy(LazyText::open(read(&source, 8 * 1024 * 1024 + 32)?)?),
         "text" => Table::Text(text(&source)?),
         "index" => Table::Binary(Index::open(read(&source, 16 * 1024 * 1024)?)?),
         _ => return None,
@@ -241,6 +304,7 @@ fn run() -> Option<()> {
     for code in ["q", "qv", "qvl", "qvlf"] {
         let items = match &table {
             Table::Text(data) => data.get(code).map_or(&[][..], Vec::as_slice),
+            Table::Lazy(lazy) => lazy.lookup(code),
             Table::Binary(index) => index.lookup(code),
         };
         std::hint::black_box(items);
@@ -264,6 +328,17 @@ mod tests {
     fn fixture() -> Vec<u8> {
         let source = b"keyink-v1\na\tone\ttwo\nabcd\tfirst\n";
         encode(&baseline(source).unwrap())
+    }
+
+    #[test]
+    fn lazy_text_preserves_unsorted_crlf_rows() {
+        let bytes = seal("keyink-v1\r\nxy\t𡎚\r\na\t乙\t甲\r\n".as_bytes());
+        let lazy = LazyText::open(bytes).unwrap();
+        assert_eq!(lazy.lookup("a"), ["乙", "甲"]);
+        assert_eq!(lazy.lookup("xy"), ["𡎚"]);
+        assert!(lazy.lookup("x").is_empty());
+        assert!(LazyText::open(seal(b"keyink-v1\na\tone\na\ttwo\n")).is_none());
+        assert!(LazyText::open(seal(b"keyink-v1\na\tone\tone\n")).is_none());
     }
 
     #[test]
