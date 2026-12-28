@@ -100,3 +100,15 @@ pwsh -STA -NoProfile -File scripts/test-full-dictionary.ps1 "/path/to/wubi86.dic
 在 Windows 运行 scripts/test-probe.ps1 对应的合成回放。输入 A、空格，模拟拒绝后迟到、失焦再聚焦、权限变化、上下文替换、放弃回调和手动重选。每次排队检查写入数不变，成功回调后再调用一次并核对隐藏 Edit。真实应用调度、同一上下文内光标移动及连续快速输入体验留待实机验收。
 
 [首轮 CI #95](https://github.com/valuetodays/keyink/actions/runs/52252196065) Windows 六轮基础异步回放通过。追加 A、空格排队后再输入 A，先交付旧回调并要求零新增写入，再按数字 2，交付新回调后只增加第二候选。这里以新组合优先，旧请求被取消，尚未实现快速输入时保留所有待提交词的队列。
+
+[PR #34](https://github.com/valuetodays/keyink/pull/34) 合并至 `9ab690c7ec515f8c040e3a330eff720f75b6e5b9`。[Main CI #97](https://github.com/valuetodays/keyink/actions/runs/52252649034) Windows 95/95、Ubuntu 93/93，合成各 6/6，六轮异步回放通过。快速打字时旧提交可能被取消，仍待处理。
+
+## P03.05A 候选窗口基础
+
+面板只复制当前可编辑焦点的编码和可见页，最多五项。页码由当前组合绑定的快照计算。前缀尚无候选时显示编码，四码无匹配时提示空码。待提交时隐藏，明确拒绝后恢复原页。使用六项合成词库回放 A、PageDown、空格、拒绝、PageUp、失焦，检验页内编号与补充平面字符。
+
+原生窗口在创建线程使用系统 STATIC 位图，首项使用系统选中色，长文本仅显示省略，不修改提交内容。参考 [STM_SETIMAGE](https://learn.microsoft.com/en-us/windows/win32/controls/stm-setimage) 释放控件返回的副本，参考 [SetWindowPos](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos) 显示时不激活。窗口无标题文本。当前采用键盘选词，未提供读屏接口。
+
+插入点与显示器工作区使用同一屏幕坐标系。优先下方，超出则翻至上方，左右限位，空间不足时隐藏。验证负坐标、零宽光标、无效工作区以及传入 96/144 DPI 时的尺寸。Windows 测试创建真实 Edit 和弹窗，检查可见性、标题、焦点与销毁。执行 cargo test -p keyink-windows 和 Windows 上的 cargo test -p keyink-tsf。
+
+本步独立调用窗口。P03.05B 再接入 TSF 选区矩形、实际 DPI、失焦销毁与布局重试。模拟 DPI 参数不代替真实多屏验收，P04 设置仍未开始。

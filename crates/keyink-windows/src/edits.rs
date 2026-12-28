@@ -52,6 +52,26 @@ impl<D: Snapshot> Driver<D> {
         self.0.borrow_mut().replace_snapshot(data);
     }
 
+    /// Copy only the visible rows. Never hold a borrow across native UI calls.
+    pub fn panel(&self, focus: &Focus) -> Option<super::panel::Panel> {
+        let bridge = self.0.borrow();
+        let view = bridge.view(focus)?;
+        if bridge.session.has_pending() || view.items.len() > 5 {
+            return None;
+        }
+        let mut header = view.code.to_owned();
+        if let Some((page, count)) = bridge.session.page_numbers() {
+            header.push_str(&format!("    {page}/{count}"));
+        } else if view.empty_code {
+            header.push_str("    空码");
+        }
+        let mut lines = vec![header];
+        for (index, item) in view.items.iter().enumerate() {
+            lines.push(format!("{}. {item}", index + 1));
+        }
+        Some(super::panel::Panel { lines })
+    }
+
     pub fn test(&self, focus: &Focus, key: Key) -> bool {
         self.0.borrow().test(focus, key)
     }

@@ -1,6 +1,7 @@
 //! Per-thread Windows input adapter. The COM owner supplies focus transitions,
 //! translated marks and edit sessions. This module never reads a dictionary file.
 pub mod edits;
+pub mod panel;
 
 use keyink_core::composition::Input;
 use keyink_core::routing::{Language, Marks, Switch};

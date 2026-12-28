@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 mod keys;
+pub mod popup;
 
 use std::ffi::c_void;
 use std::ptr;
