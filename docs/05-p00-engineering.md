@@ -126,3 +126,17 @@ experiments/input-probe 仅处理合成键，隔离于正式核心和 TSF DLL。
 每个编辑对象独立引用计数。一次性任务持有处理器及插入接口，回调取出后校验会话令牌，释放锁再调用宿主。请求结束即撤销未消费任务。请求、编辑结果和实际写入三者成功才消费空格。没有异步降级或自动重试。
 
 注册专项每次正常循环验证正常写入、请求拒绝、写入拒绝、编辑前失焦、延迟回调、重复回调。预期 6 次请求仅 2 次写入且不跨文档。系统负责激活和按键订阅，按键由宿主直接投递，ITfContext 和 ITfInsertAtSelection 为 SDK 测试实现。未测真实应用、异步排队和显示。撤销本批可回退至 B。
+
+[PR #9](https://github.com/valuetodays/keyink/pull/9) head e33b2c9e351c025dca614d140f944aacd33f0f48。[PR CI #20](https://github.com/valuetodays/keyink/actions/runs/52220548233) 受测 b3c4d14189dc02ae3c5ca742ceb92d62f85ea37b，Windows/Ubuntu 脚本 21/10 秒，注册及编辑 12676 ms。[Main CI #21](https://github.com/valuetodays/keyink/actions/runs/52220670314) 受测 6e8accd2633fce3d227284ecbaf062699ebed49e，19/8 秒，注册及编辑 11558 ms。两轮均为每端 10/10，Windows 每轮生命周期 3/3、注册异常 4/4、两次正常循环各通过六项编辑场景。
+
+## P00.03D · 输入链路集成回归
+
+[ITfKeystrokeMgr::TestKeyDown](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfkeystrokemgr-testkeydown) 返回未接管后，应用不会再调用 KeyDown。因此不能依赖后续实际按键去取消旧编码。保留核心纯查询，Windows 适配器将拒绝接管视作取消边界。重复肯定探测不推进，抬键不清空正在输入的前缀。
+
+在 Windows 托管环境的每轮正常注册期间分别验证：
+
+- 合成宿主遵循先预检、仅肯定时投递的规则。无关键、组合键、另一文档、空文档及保留键均应阻断旧前缀。
+- 系统创建未标记的 ITfDocumentMgr 和 ITfContext，设置线程焦点，直接回调和系统按键管理器的预检均须透传，随后清除焦点并弹出上下文。
+- 对两个已标记合成文档交替输入 32 组，每组四个 a 后按两次空格，只有首次空格触发提交。每个文档新增 16 次写入，逐组检查 U+5DE5。结束后停用服务并检查引用与注册残留。
+
+普通 TSF 文档不开放写入。通过仅代表隔离集成回归，实际桌面按键、记事本可见文字、默认输入法切换和可安装版本仍待后续。撤销本 PR 可回退到 C。

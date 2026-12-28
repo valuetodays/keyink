@@ -205,13 +205,15 @@ unsafe fn handle(sink: This, ctx: This, key: Key, eaten: *mut i32, test: bool) -
     unsafe { eaten.write(0) };
     let obj = unsafe { &*owner(sink) };
     let keys = &obj.keys;
-    if ctx.is_null() || obj.client.load(Ordering::Acquire) == 0 {
+    if obj.client.load(Ordering::Acquire) == 0 {
+        return S_OK;
+    }
+    if ctx.is_null() {
+        keys.clear();
         return S_OK;
     }
     let Ok(marker) = (unsafe { Owned::get(ctx, &MARKER) }) else {
-        if !test {
-            keys.clear();
-        }
+        keys.clear();
         return S_OK;
     };
     if !keys.focused.load(Ordering::Acquire) || keys.changing.load(Ordering::Acquire) {
@@ -225,6 +227,11 @@ unsafe fn handle(sink: This, ctx: This, key: Key, eaten: *mut i32, test: bool) -
         } else {
             key == Key::A
         };
+        // A negative TSF probe has no corresponding OnKeyDown. Cancel an
+        // unfinished sequence without advancing it or consuming this key.
+        if !accept {
+            input.session.reset_context();
+        }
         unsafe { eaten.write(i32::from(accept)) };
         return S_OK;
     }
@@ -271,7 +278,11 @@ unsafe extern "system" fn up(_: This, _: This, _: usize, _: isize, e: *mut i32) 
 }
 
 unsafe extern "system" fn preserved(s: This, c: This, _: *const Guid, e: *mut i32) -> i32 {
-    unsafe { up(s, c, 0, 0, e) }
+    let result = unsafe { up(s, c, 0, 0, e) };
+    if result == S_OK {
+        unsafe { (*owner(s)).keys.clear() };
+    }
+    result
 }
 
 // Debug harness only: resolve the sink TSF activated on this STA. The advised
