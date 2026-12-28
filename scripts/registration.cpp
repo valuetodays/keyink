@@ -170,6 +170,113 @@ struct Registration {
     }
 };
 
+// SDK-typed synthetic document. No OS keyboard events or user text.
+constexpr GUID marker{0x441234c1, 0xa597, 0x45d0, {0x98,0x22,0x11,0x35,0xaa,0x4c,0x14,0x5f}};
+class Document final : public ITfContext {
+public:
+    ULONG refs = 1;
+    bool allowed = true;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+        if (!out) {
+            return E_POINTER;
+        }
+        *out = nullptr;
+        if (id == IID_IUnknown || id == __uuidof(ITfContext) || (allowed && id == marker)) {
+            *out = static_cast<ITfContext*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs; }
+    HRESULT STDMETHODCALLTYPE RequestEditSession(TfClientId, ITfEditSession*, DWORD, HRESULT*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE InWriteSession(TfClientId, BOOL*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetSelection(TfEditCookie, ULONG, ULONG, TF_SELECTION*, ULONG*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetSelection(TfEditCookie, ULONG, const TF_SELECTION*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetStart(TfEditCookie, ITfRange**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetEnd(TfEditCookie, ITfRange**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetActiveView(ITfContextView**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE EnumViews(IEnumTfContextViews**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetStatus(TF_STATUS*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetProperty(REFGUID, ITfProperty**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetAppProperty(REFGUID, ITfReadOnlyProperty**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE TrackProperties(const GUID**, ULONG, const GUID**, ULONG, ITfReadOnlyProperty**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE EnumProperties(IEnumTfProperties**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDocumentMgr(ITfDocumentMgr**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateRangeBackup(TfEditCookie, ITfRange*, ITfRangeBackup**) override { return E_NOTIMPL; }
+};
+
+void exercise_keys() {
+    Document a, b;
+    ComPtr<ITfThreadMgr> manager;
+    check(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&manager)), "thread manager");
+    TfClientId client = TF_CLIENTID_NULL;
+    check(manager->Activate(&client), "thread activation");
+    ComPtr<ITfTextInputProcessor> processor;
+    check(CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&processor)), "create processor");
+    ComPtr<ITfKeyEventSink> sink;
+    check(processor.As(&sink), "query key sink");
+    ComPtr<IUnknown> first, second;
+    check(processor.As(&first), "processor identity");
+    check(sink.As(&second), "sink identity");
+    require(first.Get() == second.Get(), "sink must share IUnknown");
+    BOOL eaten = TRUE;
+    auto down = [&](Document& doc, WPARAM key, BOOL expected, LPARAM flags = 0) {
+        eaten = !expected;
+        check(sink->OnKeyDown(&doc, key, flags, &eaten), "key down");
+        require(eaten == expected, "key decision");
+    };
+    auto prefix = [&]() {
+        for (int i = 0; i < 4; ++i) {
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                check(sink->OnTestKeyDown(&a, 'A', 0, &eaten), "test down");
+                require(eaten, "probe must not advance");
+            }
+            down(a, 'A', TRUE);
+            check(sink->OnTestKeyUp(&a, 'A', 0, &eaten), "test up");
+            require(!eaten, "test up pass");
+            check(sink->OnKeyUp(&a, 'A', 0, &eaten), "up");
+            require(!eaten, "up pass");
+        }
+        check(sink->OnTestKeyDown(&a, VK_SPACE, 0, &eaten), "test space");
+        require(eaten, "four keys ready");
+    };
+    down(a, 'A', FALSE);
+    check(processor->Activate(manager.Get(), client), "advise sink");
+    check(sink->OnSetFocus(TRUE), "focus");
+    require(sink->OnKeyDown(&a, 'A', 0, nullptr) == E_POINTER, "null result");
+    a.allowed = false;
+    down(a, 'A', FALSE);
+    a.allowed = true;
+    prefix();
+    down(a, VK_ESCAPE, TRUE);
+    down(a, VK_SPACE, FALSE);
+    prefix();
+    down(a, VK_BACK, TRUE);
+    down(a, VK_SPACE, FALSE);
+    prefix();
+    down(b, VK_SPACE, FALSE);
+    down(a, VK_SPACE, FALSE);
+    prefix();
+    check(sink->OnSetFocus(FALSE), "lose focus");
+    down(a, 'A', FALSE);
+    check(sink->OnSetFocus(TRUE), "restore focus");
+    down(a, VK_SPACE, FALSE);
+    down(a, 'A', FALSE, 1L << 29);
+    down(a, 'X', FALSE);
+    check(sink->OnPreservedKey(&a, GUID_NULL, &eaten), "preserved");
+    require(!eaten, "preserved pass");
+    prefix();
+    check(processor->Deactivate(), "unadvise sink");
+    down(a, 'A', FALSE);
+    require(a.refs == 1 && b.refs == 1, "context reference leak");
+    check(manager->Deactivate(), "thread deactivation");
+    std::puts("keys subscription/identity/probe/focus/context/escape/shortcut/release OK");
+}
+
 void run() {
     const auto dll = std::filesystem::canonical(L"target/debug/keyink_tsf_probe.dll").wstring();
     for (int fault : {1, 2, 3, 4, 0, 0}) {
@@ -179,6 +286,7 @@ void run() {
             test.install(dll, fault);
             test.install(dll, 0);
             test.verify_conflict();
+            exercise_keys();
             std::puts("registration conflict=refused original=readable");
         } catch (const Injected&) {
             injected = true;
