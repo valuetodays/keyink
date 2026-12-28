@@ -939,6 +939,10 @@ public static class ProbeCheck {
 
     // A fresh STA child process owns all processors and the module.
     public static void RunHosts(string path) {
+        RunProcessors(path, null);
+    }
+
+    public static void RunProcessors(string path, Action<int> replace) {
         IntPtr module = NativeLibrary.Load(path);
         var unload = Marshal.GetDelegateForFunctionPointer<CanUnload>(
             NativeLibrary.GetExport(module, "DllCanUnloadNow"));
@@ -959,9 +963,9 @@ public static class ProbeCheck {
         void Start(int i) {
             Check(Slot<Activate>(objects[i], 3)(objects[i], pointers[i], 42) == 0, "host activate");
         }
-        void Ready(int i) {
+        void Ready(int i, int expected = 1) {
             Check(System.Threading.SpinWait.SpinUntil(() => status(objects[i]) != 0, 15000)
-                && status(objects[i]) == 1, "host load");
+                && status(objects[i]) == expected, "host load");
         }
         void Close(int i) {
             Check(Slot<Deactivate>(objects[i], 4)(objects[i]) == 0
@@ -977,19 +981,28 @@ public static class ProbeCheck {
                 "host create");
         }
         Check(Release(factory) == 0 && unload() == 1, "host factory");
-        Pause("before");
-        Start(0);
-        Ready(0);
-        Pause("one");
-        for (int i = 1; i < objects.Length; i++) {
-            Start(i);
+        if (replace == null) {
+            Pause("before");
+            Start(0);
+            Ready(0);
+            Pause("one");
+            for (int i = 1; i < objects.Length; i++) {
+                Start(i);
+            }
+            for (int i = 1; i < objects.Length; i++) {
+                Ready(i);
+            }
+            Pause("four");
+        } else {
+            for (int i = 0; i < objects.Length; i++) {
+                replace(i);
+                Start(i);
+                Ready(i, i == 3 ? -1 : 1);
+            }
         }
-        for (int i = 1; i < objects.Length; i++) {
-            Ready(i);
-        }
-        Pause("four");
-        foreach (var manager in managers) {
-            Replay(manager, null, false, null, "急转", null);
+        string[] versions = { "急转", "键墨", "急转", "" };
+        for (int i = 0; i < objects.Length; i++) {
+            Replay(managers[i], null, false, null, replace == null ? "急转" : versions[i], null);
         }
         for (int i = objects.Length - 1; i > 0; i--) {
             Close(i);
@@ -999,7 +1012,9 @@ public static class ProbeCheck {
         Close(0);
         Check(unload() == 0, "host cleanup");
         NativeLibrary.Free(module);
-        Console.WriteLine("done");
+        if (replace == null) {
+            Console.WriteLine("done");
+        }
     }
 
     public static void RunAutomatic(string path, Guid service, string expected) {
