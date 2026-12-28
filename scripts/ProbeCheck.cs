@@ -551,7 +551,16 @@ public static class ProbeCheck {
             ctx.Clipped = true;
             Press(33);
             Panel(ctx, false);
+            before = ctx.Extents;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                Check(up(sink, ptr, (UIntPtr)33, IntPtr.Zero, out int pass) == 0 && pass == 0,
+                    "release stays unconsumed");
+            }
+            Check(ctx.Extents == before + 1, "only one retry");
+            Panel(ctx, false);
             ctx.Clipped = false;
+            Press(34);
+            Panel(ctx, true);
             Press(27);
             Panel(ctx, false);
             Press(65);

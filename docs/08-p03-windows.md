@@ -124,3 +124,5 @@ pwsh -STA -NoProfile -File scripts/test-full-dictionary.ps1 "/path/to/wubi86.dic
 Windows 合成回放通过正式 DLL 按键入口输入 A，模拟缺布局后松键恢复，移动插入点并翻至尾页，检查窗口位置和高度变化。再检查裁剪、取消、失焦、读取位置期间的焦点变化、同步拒绝恢复、异步排队和上屏隐藏。使用真实 Edit 与弹窗、模拟 TSF 文档及矩形。未覆盖用户桌面、真实混合 DPI、无按键时的布局通知和无障碍。尚未处理快速输入取消旧异步选词的问题。
 
 [CI #101](https://github.com/valuetodays/keyink/actions/runs/52255288258) 双平台在 rustfmt 停止，按输出调整只读检查调用的换行，未计作回放通过。
+
+[CI #102](https://github.com/valuetodays/keyink/actions/runs/52255414273) 双平台通过，Windows 六轮联动回放通过。追加持续裁剪时重复送达松键只查询一次、恢复可见后直接 Esc 关闭的断言。
