@@ -166,6 +166,14 @@ impl<D: Snapshot> Session<D> {
         self.start = 0;
     }
 
+    /// Only the current request may prepare text for its host edit session.
+    pub fn pending_text(&self, ticket: &Ticket) -> Option<&str> {
+        self.pending
+            .as_ref()
+            .filter(|pending| pending.ticket == *ticket)
+            .map(|pending| pending.text.as_str())
+    }
+
     pub fn has_pending(&self) -> bool {
         self.pending.is_some()
     }
