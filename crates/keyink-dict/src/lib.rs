@@ -1,5 +1,6 @@
 //! Read-only importer for KeyInk v1 source packages. Never call from a key event.
 pub mod compiler;
+pub mod store;
 
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
