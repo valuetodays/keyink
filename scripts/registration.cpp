@@ -214,6 +214,9 @@ void exercise_keys() {
         IID_PPV_ARGS(&manager)), "thread manager");
     TfClientId client = TF_CLIENTID_NULL;
     check(manager->Activate(&client), "thread activation");
+    ComPtr<ITfClientId> ids;
+    check(manager.As(&ids), "client ID interface");
+    check(ids->GetClientId(service, &client), "resolve service client");
     ComPtr<ITfTextInputProcessor> processor;
     check(CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(&processor)), "create processor");

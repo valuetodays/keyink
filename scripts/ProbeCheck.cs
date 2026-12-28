@@ -98,6 +98,9 @@ public static class ProbeCheck {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int StartThread(IntPtr self, out uint client);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ResolveClient(IntPtr self, ref Guid clsid, out uint client);
+
     private static void ExerciseProcessor(GetClass get, CanUnload unload) {
         Guid factoryId = new Guid("00000001-0000-0000-C000-000000000046");
         Guid tip = new Guid("AA80E7F7-2021-11D2-93E0-0060B067B86E");
@@ -106,9 +109,19 @@ public static class ProbeCheck {
         Guid unknown = new Guid("00000000-0000-0000-C000-000000000046");
         int hr = CoCreateInstance(ref managerClass, IntPtr.Zero, 1, ref managerId, out IntPtr manager);
         Check(hr == 0 && manager != IntPtr.Zero, $"ITfThreadMgr creation: 0x{hr:X8}");
-        uint client = 0;
+        uint app = 0;
         try {
-            Check(Slot<StartThread>(manager, 3)(manager, out client) == 0 && client != 0, "thread activation");
+            Check(Slot<StartThread>(manager, 3)(manager, out app) == 0 && app != 0, "thread activation");
+            Guid ids = new Guid("D60A7B49-1B9F-4BE2-B702-47E9DC05DEC3");
+            Guid clsid = new Guid("A8C9F20E-680B-4AB8-8AA5-F8BE0FA8D641");
+            Check(Slot<Query>(manager, 0)(manager, ref ids, out IntPtr lookup) == 0, "ITfClientId");
+            uint client;
+            try {
+                int resolve = Slot<ResolveClient>(lookup, 3)(lookup, ref clsid, out client);
+                Check(resolve == 0 && client != 0, $"service client: 0x{resolve:X8}");
+            } finally {
+                Marshal.Release(lookup);
+            }
             IntPtr f = Factory(get, factoryId);
             Check(Slot<Create>(f, 3)(f, IntPtr.Zero, ref tip, out IntPtr obj) == 0, "create processor");
             Check(Release(f) == 0, "drop processor factory");
@@ -121,13 +134,14 @@ public static class ProbeCheck {
             Check(start(obj, IntPtr.Zero, 1) == unchecked((int)0x80004003), "missing manager");
             Check(start(obj, manager, 0) == unchecked((int)0x80070057), "null client");
             Check(stop(obj) == 1, "idle stop");
-            Check(start(obj, manager, client) == 0 && unload() == 1, "activate");
+            int activation = start(obj, manager, client);
+            Check(activation == 0 && unload() == 1, $"activate: 0x{activation:X8}");
             Check(start(obj, manager, client) == unchecked((int)0x8000FFFF), "double activate");
             Check(stop(obj) == 0 && stop(obj) == 1, "deactivate twice");
             Check(start(obj, manager, client) == 0 && stop(obj) == 0, "reactivate");
             Check(Release(obj) == 0 && unload() == 0, "processor cleanup");
         } finally {
-            if (client != 0) {
+            if (app != 0) {
                 Check(Slot<Deactivate>(manager, 4)(manager) == 0, "thread deactivation");
             }
             Marshal.Release(manager);
