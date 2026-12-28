@@ -1,0 +1,254 @@
+//! Synchronous, read-only TSF selection metadata. No text or range is cached.
+use super::*;
+
+const EDIT: Guid = Guid(0xaa80_e803, 0x2021, 0x11d2, TSF_SUFFIX);
+const PROPERTY: Guid = Guid(
+    0x1713_dd5a,
+    0x68e7,
+    0x4a5b,
+    [0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d],
+);
+const SCOPE: Guid = Guid(
+    0xfde1_eaee,
+    0x6924,
+    0x4cdf,
+    [0x91, 0xe7, 0xda, 0x38, 0xcf, 0xf5, 0x55, 0x9d],
+);
+
+#[repr(C)]
+struct Selection {
+    range: This,
+    end: i32,
+    interim: i32,
+}
+
+#[repr(C)]
+struct Context {
+    base: UnknownTable,
+    request: unsafe extern "system" fn(This, u32, This, u32, *mut i32) -> i32,
+    in_write: *const c_void,
+    selection: unsafe extern "system" fn(This, u32, u32, u32, *mut Selection, *mut u32) -> i32,
+    unused: [*const c_void; 7],
+    property: Query,
+}
+
+#[repr(C)]
+struct Property {
+    unused: [*const c_void; 5],
+    value: unsafe extern "system" fn(This, u32, This, *mut Variant) -> i32,
+}
+
+#[repr(C)]
+struct Scope {
+    base: UnknownTable,
+    scopes: unsafe extern "system" fn(This, *mut *mut i32, *mut u32) -> i32,
+}
+
+// VARIANT has an eight-byte tag header followed by a two-pointer union.
+#[repr(C, align(8))]
+struct Variant {
+    header: [u16; 4],
+    data: [*mut c_void; 2],
+}
+
+#[link(name = "oleaut32")]
+unsafe extern "system" {
+    fn VariantClear(value: *mut Variant) -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoTaskMemFree(value: *mut c_void);
+}
+
+impl Drop for Variant {
+    fn drop(&mut self) {
+        // SAFETY: initialized to VT_EMPTY, then populated by GetValue.
+        unsafe { VariantClear(self) };
+    }
+}
+
+fn classify(values: &[i32]) -> Access {
+    if values.iter().any(|v| matches!(v, 31 | 61 | 63..=66)) {
+        return Access::Sensitive;
+    }
+    if !values.is_empty() && values.iter().all(|v| matches!(v, 0 | 57 | 58 | 68)) {
+        return Access::Editable;
+    }
+    Access::Unknown
+}
+
+// SAFETY: TSF supplies a live context and a read cookie valid only here.
+// Successful COM outputs transfer one reference. Read the property only.
+unsafe fn read(ctx: This, cookie: u32) -> Option<Access> {
+    let api = unsafe { &*table::<Context>(ctx) };
+    let mut selection = Selection {
+        range: ptr::null_mut(),
+        end: 0,
+        interim: 0,
+    };
+    let mut fetched = 0;
+    let hr = unsafe { (api.selection)(ctx, cookie, u32::MAX, 1, &mut selection, &mut fetched) };
+    if hr < 0 || selection.range.is_null() {
+        return None;
+    }
+    let range = Owned(selection.range);
+    if hr != S_OK || fetched != 1 || selection.interim != 0 {
+        return None;
+    }
+    let mut raw = ptr::null_mut();
+    if unsafe { (api.property)(ctx, &PROPERTY, &mut raw) } != S_OK || raw.is_null() {
+        return None;
+    }
+    let property = Owned(raw.cast());
+    let get = unsafe { (*table::<Property>(property.0)).value };
+    let mut value = Variant {
+        header: [0; 4],
+        data: [ptr::null_mut(); 2],
+    };
+    if unsafe { get(property.0, cookie, range.0, &mut value) } != S_OK
+        || value.header[0] != 13
+        || value.data[0].is_null()
+    {
+        return None;
+    }
+    let scope = unsafe { Owned::get(value.data[0].cast(), &SCOPE) }.ok()?;
+    let get = unsafe { (*table::<Scope>(scope.0)).scopes };
+    let mut data = ptr::null_mut();
+    let mut count = 0;
+    let hr = unsafe { get(scope.0, &mut data, &mut count) };
+    if hr < 0 || data.is_null() {
+        return None;
+    }
+    let mut result = Access::Unknown;
+    if hr == S_OK && (1..=64).contains(&count) {
+        // SAFETY: GetInputScopes owns a CoTaskMem array of count InputScopes.
+        result = classify(unsafe { std::slice::from_raw_parts(data, count as usize) });
+    }
+    unsafe { CoTaskMemFree(data.cast()) };
+    Some(result)
+}
+
+#[repr(C)]
+struct EditApi {
+    base: UnknownTable,
+    run: unsafe extern "system" fn(This, u32) -> i32,
+}
+
+#[repr(C)]
+struct Request {
+    api: &'static EditApi,
+    refs: AtomicU32,
+    context: AtomicPtr<Object>,
+    result: AtomicU32,
+}
+
+static API: EditApi = EditApi {
+    base: UnknownTable {
+        query: identify,
+        add_ref: retain,
+        release: free,
+    },
+    run,
+};
+
+// SAFETY: self is the live COM request, never a processor. Its primary
+// interface and IUnknown share one identity. No locks span COM calls.
+unsafe extern "system" fn identify(this: This, iid: *const Guid, out: Output) -> i32 {
+    let id = match unsafe { prepare(iid, out) } {
+        Ok(id) => id,
+        Err(hr) => return hr,
+    };
+    if id != UNKNOWN && id != EDIT {
+        return E_NOINTERFACE;
+    }
+    unsafe {
+        retain(this);
+        out.write(this.cast());
+    }
+    S_OK
+}
+
+unsafe extern "system" fn retain(this: This) -> u32 {
+    let refs = unsafe { &(*this.cast::<Request>()).refs };
+    let old = refs.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+    old.unwrap_or(u32::MAX).saturating_add(1)
+}
+
+unsafe extern "system" fn free(this: This) -> u32 {
+    let refs = unsafe { &(*this.cast::<Request>()).refs };
+    let old = refs.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| match n {
+        u32::MAX | 0 => None,
+        _ => Some(n - 1),
+    });
+    match old {
+        Ok(1) => {
+            // SAFETY: reclaim only on the final Release.
+            unsafe { drop(Box::from_raw(this.cast::<Request>())) };
+            let mut module = state();
+            module.objects = module.objects.saturating_sub(1);
+            0
+        }
+        Ok(n) => n - 1,
+        Err(n) => n,
+    }
+}
+
+unsafe extern "system" fn run(this: This, cookie: u32) -> i32 {
+    let request = unsafe { &*this.cast::<Request>() };
+    let ctx = request.context.swap(ptr::null_mut(), Ordering::AcqRel);
+    if ctx.is_null() {
+        return E_UNEXPECTED;
+    }
+    let access = unsafe { read(ctx, cookie) };
+    let code = match access {
+        Some(Access::Editable) => 1,
+        Some(Access::Sensitive) => 2,
+        _ => 0,
+    };
+    request.result.store(code, Ordering::Release);
+    S_OK
+}
+
+// SAFETY: same STA. TF_ES_SYNC | TF_ES_READ borrows ctx through this call.
+// Detach before returning even if the host retains an extra callback reference.
+pub(super) unsafe fn check(ctx: This, client: u32) -> Access {
+    let request = Box::new(Request {
+        api: &API,
+        refs: AtomicU32::new(1),
+        context: AtomicPtr::new(ctx),
+        result: AtomicU32::new(0),
+    });
+    {
+        let mut module = state();
+        module.objects = module.objects.saturating_add(1);
+    }
+    let raw = Box::into_raw(request);
+    let mut session = E_UNEXPECTED;
+    let get = unsafe { (*table::<Context>(ctx)).request };
+    let hr = unsafe { get(ctx, client, raw.cast(), 3, &mut session) };
+    let request = unsafe { &*raw };
+    request.context.store(ptr::null_mut(), Ordering::Release);
+    let result = request.result.load(Ordering::Acquire);
+    unsafe { free(raw.cast()) };
+    match (hr, session, result) {
+        (S_OK, S_OK, 1) => Access::Editable,
+        (S_OK, S_OK, 2) => Access::Sensitive,
+        _ => Access::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deny_unknown_empty_and_mixed_private_scopes() {
+        assert!(classify(&[0, 57]) == Access::Editable);
+        assert!(classify(&[]) == Access::Unknown);
+        assert!(classify(&[0, 999]) == Access::Unknown);
+        for value in [31, 61, 63, 64, 65, 66] {
+            assert!(classify(&[57, value, 0]) == Access::Sensitive);
+        }
+    }
+}

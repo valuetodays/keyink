@@ -1,4 +1,6 @@
 //! Read-only TSF access checks on the owning STA. Never inspect document text.
+mod scope;
+
 use super::*;
 use keyink_windows::Access;
 
@@ -73,7 +75,13 @@ fn classify(edit: bool, style: u32) -> Access {
 // SAFETY: manager and context are borrowed live interfaces on this STA.
 // Hold independent references across reentrant calls and compare canonical
 // IUnknown pointers, never raw context addresses from an earlier callback.
-pub(super) unsafe fn inspect(manager: This, context: This) -> Option<Access> {
+pub(super) unsafe fn inspect(
+    keys: &Keys,
+    manager: This,
+    context: This,
+    client: u32,
+) -> Option<Access> {
+    let epoch = keys.epoch.load(Ordering::Acquire);
     let thread = unsafe { Owned::get(manager, &THREAD) }.ok()?;
     let focus = unsafe { (*table::<ThreadApi>(thread.0)).get_focus };
     let doc = unsafe { child(thread.0, focus) }?;
@@ -95,6 +103,16 @@ pub(super) unsafe fn inspect(manager: This, context: This) -> Option<Access> {
     if status.dynamic & 2 != 0 {
         return None;
     }
+    if keys.epoch.load(Ordering::Acquire) != epoch {
+        return None;
+    }
+    let access = unsafe { scope::check(context, client) };
+    if keys.epoch.load(Ordering::Acquire) != epoch {
+        return None;
+    }
+    if access != Access::Editable {
+        return Some(access);
+    }
     let view = unsafe { child(context, api.get_view) }?;
     let get_window = unsafe { (*table::<ViewApi>(view.0)).window };
     let mut window = ptr::null_mut();
@@ -108,7 +126,13 @@ pub(super) unsafe fn inspect(manager: This, context: This) -> Option<Access> {
     let len = unsafe { GetClassNameW(window, name.as_mut_ptr(), 32) };
     let edit = len == 4 && name[..4].iter().copied().eq("Edit".encode_utf16());
     let style = unsafe { GetWindowLongW(window, -16) } as u32;
-    Some(classify(edit, style))
+    if keys.epoch.load(Ordering::Acquire) != epoch {
+        return None;
+    }
+    match classify(edit, style) {
+        Access::Unknown if edit && style != 0 => Some(access),
+        other => Some(other),
+    }
 }
 
 #[cfg(test)]
