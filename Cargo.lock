@@ -101,6 +101,7 @@ version = "0.1.0-dev"
 dependencies = [
  "keyink-core",
  "keyink-windows",
+ "sha2",
 ]
 
 [[package]]

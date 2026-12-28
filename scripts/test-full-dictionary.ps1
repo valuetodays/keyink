@@ -27,6 +27,20 @@ try {
             throw 'DLL build failed'
         }
         $dll = (Resolve-Path -LiteralPath "target/$profile/keyink_tsf.dll").Path
+        $copy = Join-Path $dir "keyink-$profile.dll"
+        Copy-Item -LiteralPath $dll -Destination $copy
+        [ProbeCheck]::RunAutomatic($copy, $id, '键墨')
+        $active = Join-Path $dir 'keyink.snapshot'
+        $saved = [IO.File]::ReadAllBytes($active)
+        try {
+            [IO.File]::WriteAllBytes($active, [byte[]](0, 1, 2))
+            [ProbeCheck]::RunAutomatic($copy, $id, '急转')
+            Remove-Item -LiteralPath $active
+            [ProbeCheck]::RunAutomatic($copy, $id, '急转')
+        } finally {
+            [IO.File]::WriteAllBytes($active, $saved)
+        }
+        Write-Host "P03.07A profile=$profile full automatic active/truncated/removed OK"
         foreach ($stage in 'base', 'enabled', 'restored') {
             $bytes = [IO.File]::ReadAllBytes((Join-Path $dir $stage))
             Write-Host "P03.04B2d profile=$profile stage=$stage bytes=$($bytes.Length)"

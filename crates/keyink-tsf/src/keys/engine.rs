@@ -30,7 +30,7 @@ pub(super) struct Engine {
 }
 
 impl Engine {
-    pub(super) fn parse(bytes: &[u8]) -> Option<Self> {
+    pub(super) fn decode(bytes: &[u8]) -> Option<Arc<Data>> {
         let mut lines = std::str::from_utf8(bytes).ok()?.lines();
         if lines.next()? != "keyink-v1" {
             return None;
@@ -62,7 +62,10 @@ impl Engine {
         if data.is_empty() {
             return None;
         }
-        let data = Arc::new(Data(data));
+        Some(Arc::new(Data(data)))
+    }
+
+    pub(super) fn from_data(data: Arc<Data>) -> Option<Self> {
         Some(Self {
             driver: Self::driver(&data)?,
             data,
