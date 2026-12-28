@@ -106,3 +106,5 @@ cargo run --locked -p keyink-core --example audit_wubi -- "/path/to/wubi86.dict.
 ```
 
 完整行数包含特殊符号、词组及多码记录，不能用作去重单字数。后续 DICT-03 按第 2 节另算覆盖。
+
+2026-12-28 · [CI #40](https://github.com/valuetodays/keyink/actions/runs/52227391783) 因测试数组格式未通过，修正后 [PR CI #41](https://github.com/valuetodays/keyink/actions/runs/52227466754) head 444399e7693bd7944e9c4956e8dac1194c246203 实测 Windows 和 Ubuntu 各 53/53，合成校验各 6/6。两端均通过 DICT-01 固定版本校验，Rust 均读出 136,916 行，其中缺权重 163、含 stem 25、小数权重 1，符合独立统计。专项结束恢复常规离线工作流，未收录原表。
