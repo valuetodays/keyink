@@ -35,7 +35,17 @@ fn key(code: &str) -> Option<[u8; 4]> {
     Some(key)
 }
 
+impl Drop for Data {
+    fn drop(&mut self) {
+        crate::keys::loader::forget(self);
+    }
+}
+
 impl Data {
+    pub(in crate::keys) fn matches_body(&self, bytes: &[u8]) -> bool {
+        self.body.as_bytes() == bytes
+    }
+
     pub(super) fn decode(bytes: &[u8]) -> Option<Self> {
         if bytes.len() > 8 * 1024 * 1024 {
             return None;

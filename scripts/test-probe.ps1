@@ -59,6 +59,29 @@ try {
             [ProbeCheck]::RunAutomatic($copy, $service, '')
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
             Assert-TrialCheck 'OK'
+            if ($profile -eq 'release') {
+                & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2
+            }
+            # Keep the old processors alive while later activations see different files.
+            [ProbeCheck]::RunProcessors($copy, [Action[int]]{
+                param($step)
+                switch ($step) {
+                    1 {
+                        Write-TestSnapshot $activeFile "keyink-v1`nqvlf`t键墨`n"
+                    }
+                    2 {
+                        $invalid = [IO.File]::ReadAllBytes($activeFile)
+                        $invalid[0] = $invalid[0] -bxor 1
+                        [IO.File]::WriteAllBytes($activeFile, $invalid)
+                    }
+                    3 {
+                        Remove-Item -LiteralPath $baseFile
+                    }
+                }
+            })
+            Remove-Item -LiteralPath $activeFile
+            Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
+            Write-Output "HOSTS profile=$profile replacement/fallback/unavailable/survivor OK"
             [ProbeCheck]::RunAutomatic($copy, $service, '急转')
             Write-TestSnapshot $activeFile "keyink-v1`nqvlf`t键墨`t急转`n"
             Assert-TrialCheck 'OK' (Get-FileHash -LiteralPath $copy).Hash

@@ -9,7 +9,7 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 pub(super) type Slot = Arc<OnceLock<Option<Arc<Data>>>>;
 type Handle = *mut c_void;
@@ -138,5 +138,103 @@ fn read(path: &Path) -> Option<Arc<Data>> {
     if &Sha256::digest(body)[..] != digest || !body.ends_with(b"\n") {
         return None;
     }
-    Engine::decode(body)
+    CACHE.decode(body)
+}
+
+// Only loader workers can wait for this lock. Each still reads and verifies
+// its own file. The slot contains neither COM state nor an owning reference.
+#[derive(Default)]
+struct Cache(Mutex<Weak<Data>>);
+
+static CACHE: Cache = Cache(Mutex::new(Weak::new()));
+
+impl Cache {
+    fn decode(&self, body: &[u8]) -> Option<Arc<Data>> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let live = slot.upgrade();
+        if let Some(data) = &live {
+            if data.matches_body(body) {
+                return live;
+            }
+        } else {
+            *slot = Weak::new();
+        }
+        // Serialize only the in-memory decode, never disk access or callbacks.
+        let result = Engine::decode(body);
+        if let Some(data) = &result {
+            *slot = Arc::downgrade(data);
+        }
+        drop(slot);
+        result
+    }
+}
+
+// A DLL static has no automatic destructor on unload. Retire the weak
+// allocation on last drop, without blocking an STA or evicting newer data.
+pub(super) fn forget(data: &Data) {
+    if let Ok(mut slot) = CACHE.0.try_lock() {
+        if std::ptr::eq(slot.as_ptr(), data) {
+            *slot = Weak::new();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keyink_core::session::Snapshot;
+    use std::sync::Barrier;
+
+    #[test]
+    fn simultaneous_loads_share_only_while_live() {
+        let cache = Cache::default();
+        let gate = Barrier::new(8);
+        let snapshots = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        gate.wait();
+                        let data = cache.decode(b"keyink-v1\na\tone\ttwo\n").unwrap();
+                        assert_eq!(data.lookup("a"), ["one", "two"]);
+                        data
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let first = Arc::downgrade(&snapshots[0]);
+        assert!(snapshots.iter().all(|s| Arc::ptr_eq(&snapshots[0], s)));
+        drop(snapshots);
+        assert!(first.upgrade().is_none());
+        let rebuilt = cache.decode(b"keyink-v1\na\tone\ttwo\n").unwrap();
+        assert_eq!(rebuilt.lookup("a"), ["one", "two"]);
+    }
+
+    #[test]
+    fn global_slot_retires_only_its_current_entry() {
+        let old = CACHE.decode(b"keyink-v1\na\tone\n").unwrap();
+        let new = CACHE.decode(b"keyink-v1\na\ttwo\n").unwrap();
+        drop(old);
+        let slot = CACHE.0.lock().unwrap();
+        assert!(std::ptr::eq(slot.as_ptr(), Arc::as_ptr(&new)));
+        drop(slot);
+        drop(new);
+        assert!(CACHE.0.lock().unwrap().ptr_eq(&Weak::new()));
+    }
+
+    #[test]
+    fn same_length_replacement_preserves_previous_view() {
+        let cache = Cache::default();
+        let old = cache.decode(b"keyink-v1\na\tone\n").unwrap();
+        let new = cache.decode(b"keyink-v1\na\ttwo\n").unwrap();
+        assert!(!Arc::ptr_eq(&old, &new));
+        assert!(cache.decode(b"keyink-v1\na\ttwo\ttwo\n").is_none());
+        let hit = cache.decode(b"keyink-v1\na\ttwo\n").unwrap();
+        assert!(Arc::ptr_eq(&hit, &new));
+        assert_eq!(old.lookup("a"), ["one"]);
+        assert_eq!(new.lookup("a"), ["two"]);
+    }
 }
