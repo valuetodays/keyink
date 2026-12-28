@@ -1,5 +1,7 @@
 //! Portable KeyInk core. The engineering baseline has no platform dependencies.
 
+pub mod composition;
+
 /// Workspace package version embedded by Cargo, independent of dictionary versions.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

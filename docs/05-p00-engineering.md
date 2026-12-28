@@ -140,3 +140,5 @@ experiments/input-probe 仅处理合成键，隔离于正式核心和 TSF DLL。
 - 对两个已标记合成文档交替输入 32 组，每组四个 a 后按两次空格，只有首次空格触发提交。每个文档新增 16 次写入，逐组检查 U+5DE5。结束后停用服务并检查引用与注册残留。
 
 普通 TSF 文档不开放写入。通过仅代表隔离集成回归，实际桌面按键、记事本可见文字、默认输入法切换和可安装版本仍待后续。撤销本 PR 可回退到 C。
+
+2026-12-28 · [PR #10](https://github.com/valuetodays/keyink/pull/10) head 154e4d9181944b2f6bf375234038d84beb3457e0。[PR CI #22](https://github.com/valuetodays/keyink/actions/runs/52220858458) 受测 fb0ff26af83be1cf50474142fc01ae270dfcc254，Windows/Ubuntu 常规验证 17/9 秒，注册专项 10083 ms。[Main CI #23](https://github.com/valuetodays/keyink/actions/runs/52220989828) 受测 69088a141695d117c288eed1cf666665b5156219，21/8 秒，注册专项 13405 ms。两轮各端 10/10。Windows 每轮 DLL 3/3，故障回滚 4/4，两轮正常注册各验证五项取消、普通上下文透传和交替输入 32/32。实机暂缓，普通文档未开放写入。
