@@ -1,4 +1,6 @@
 //! STA-only TSF callbacks. Only the SDK harness opts in to synthetic input.
+pub(super) mod edit;
+
 use super::*;
 use keyink_input_probe::{Action, Key, Session};
 use std::sync::atomic::{AtomicBool, AtomicPtr};
@@ -232,13 +234,23 @@ unsafe fn handle(sink: This, ctx: This, key: Key, eaten: *mut i32, test: bool) -
         previous = input.context.replace(marker);
     }
     let action = input.session.press(key);
-    if matches!(action, Action::RequestEdit(_)) {
-        // B validates delivery only. No host edit is available yet.
-        input.session.reset_context();
-    }
     drop(input);
     drop(previous);
-    unsafe { eaten.write(i32::from(action == Action::Consumed)) };
+    let accept = match action {
+        Action::Pass => false,
+        Action::Consumed => true,
+        Action::RequestEdit(token) => {
+            // SAFETY: both host references remain valid during OnKeyDown.
+            let written = unsafe { edit::submit(owner(sink), ctx, token) };
+            if !written {
+                // Retire just this request, never a reentrant new session.
+                let mut input = keys.input.lock().unwrap_or_else(|e| e.into_inner());
+                input.session.complete(token, |_| false);
+            }
+            written
+        }
+    };
+    unsafe { eaten.write(i32::from(accept)) };
     S_OK
 }
 

@@ -116,3 +116,13 @@ experiments/input-probe 仅处理合成键，隔离于正式核心和 TSF DLL。
 [CI #16](https://github.com/valuetodays/keyink/actions/runs/52219849730) 模拟订阅已通过，已注册探针直接调用 Activate 仍返回 E_INVALIDARG。改用 [ActivateProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofilemgr-activateprofile) 在线程范围请求系统激活。临时匹配 runner 当前语言，验证前台 CLSID，测试后停用并移除。仅调试构建提供当前 STA 上的测试入口。
 
 [CI #17](https://github.com/valuetodays/keyink/actions/runs/52220037191) 已通过首轮系统前台身份和回调，但停用及反注册后残留检查失败。保留原残留断言，在临时 runner 内仅对预检不存在且本事务成功注册的固定 CLSID 处理 HKCU TIP 状态，冲突事务没有清理权。异常路径也配对停用线程管理器。
+
+[PR #8](https://github.com/valuetodays/keyink/pull/8) head 33fc0549df89bcd18adc716e34049200acd39d5c。[PR CI #18](https://github.com/valuetodays/keyink/actions/runs/52220216737) 受测 1a286f3f04a301f359ef22e7b38a9f479151c4a8，Windows/Ubuntu 19/8 秒，注册专项 12966 ms。[Main CI #19](https://github.com/valuetodays/keyink/actions/runs/52220336845) 受测 aac9768e28b5f89592e7bf311b3a74b45e8eec97，18/8 秒，注册专项 11091 ms。两轮各端 10/10，Windows 每轮三次隔离生命周期、四处故障回滚、两次系统激活和合成按键回调均通过。两次正常循环均确认移除了本次新增的 HKCU TIP 项。未使用物理键盘。
+
+## P00.03C · 同步编辑会话
+
+在标记的 SDK 合成文档中，aaaa 后空格通过 [RequestEditSession](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfcontext-requesteditsession) 请求同步读写。仅在 DoEditSession 回调内使用本次 cookie，通过 [InsertTextAtSelection](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinsertatselection-inserttextatselection) 写入一个 UTF-16 单元。固定探针只接受“工”的单单元路径，不承担多字上屏。
+
+每个编辑对象独立引用计数。一次性任务持有处理器及插入接口，回调取出后校验会话令牌，释放锁再调用宿主。请求结束即撤销未消费任务。请求、编辑结果和实际写入三者成功才消费空格。没有异步降级或自动重试。
+
+注册专项每次正常循环验证正常写入、请求拒绝、写入拒绝、编辑前失焦、延迟回调、重复回调。预期 6 次请求仅 2 次写入且不跨文档。系统负责激活和按键订阅，按键由宿主直接投递，ITfContext 和 ITfInsertAtSelection 为 SDK 测试实现。未测真实应用、异步排队和显示。撤销本批可回退至 B。
