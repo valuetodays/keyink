@@ -112,3 +112,5 @@ pwsh -STA -NoProfile -File scripts/test-full-dictionary.ps1 "/path/to/wubi86.dic
 插入点与显示器工作区使用同一屏幕坐标系。优先下方，超出则翻至上方，左右限位，空间不足时隐藏。验证负坐标、零宽光标、无效工作区以及传入 96/144 DPI 时的尺寸。Windows 测试创建真实 Edit 和弹窗，检查可见性、标题、焦点与销毁。执行 cargo test -p keyink-windows 和 Windows 上的 cargo test -p keyink-tsf。
 
 本步独立调用窗口。P03.05B 再接入 TSF 选区矩形、实际 DPI、失焦销毁与布局重试。模拟 DPI 参数不代替真实多屏验收，P04 设置仍未开始。
+
+[CI #98](https://github.com/valuetodays/keyink/actions/runs/52253253417) 两平台在 rustfmt 检查停止，未执行单测。按输出修订声明和字体参数排版。查找显示器时使用一像素宽的锚点，以支持零宽插入点，原生回放也使用零宽矩形。

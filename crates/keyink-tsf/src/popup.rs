@@ -34,7 +34,8 @@ unsafe extern "system" {
     ) -> Handle;
     fn DestroyWindow(hwnd: Handle) -> i32;
     fn SendMessageW(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize;
-    fn SetWindowPos(hwnd: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
+    fn SetWindowPos(hwnd: Handle, after: Handle, x: i32, y: i32, w: i32, h: i32, flags: u32)
+    -> i32;
     fn GetDC(hwnd: Handle) -> Handle;
     fn ReleaseDC(hwnd: Handle, dc: Handle) -> i32;
     fn FillRect(dc: Handle, rect: &Rect, brush: Handle) -> i32;
@@ -106,7 +107,20 @@ fn render(panel: &Panel, w: i32, h: i32, dpi: u32) -> Option<Graphic> {
         ReleaseDC(null_mut(), screen);
         let face = wide("Microsoft YaHei UI");
         let font = Graphic(CreateFontW(
-            -scale(16), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr(),
+            -scale(16),
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5,
+            0,
+            face.as_ptr(),
         ));
         let dc = MemoryDc(memory);
         if dc.0.is_null()
@@ -153,7 +167,9 @@ impl Popup {
         // SAFETY: system class only, no callback into Rust. All strings remain
         // valid through their calls. No activation, taskbar entry or caption.
         unsafe {
-            let monitor = MonitorFromRect(&caret, 0);
+            let mut anchor = caret;
+            anchor.right = anchor.left.checked_add(1)?;
+            let monitor = MonitorFromRect(&anchor, 0);
             let mut info = Monitor {
                 size: size_of::<Monitor>() as u32,
                 bounds: Rect::default(),
@@ -272,7 +288,7 @@ mod tests {
             let y = work.bottom - 32;
             for dpi in [96, 144] {
                 let panel = driver.panel(&focus).unwrap();
-                let popup = Popup::show(&panel, Rect::new(x, y, x + 1, y + 20), dpi).unwrap();
+                let popup = Popup::show(&panel, Rect::new(x, y, x, y + 20), dpi).unwrap();
                 let hwnd = popup.hwnd;
                 assert_ne!(IsWindowVisible(hwnd), 0);
                 assert_eq!(GetWindowTextLengthW(hwnd), 0);
