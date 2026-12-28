@@ -4,7 +4,13 @@ $ErrorActionPreference = 'Stop'
 $timer = [Diagnostics.Stopwatch]::StartNew()
 Write-Host "P03.04B2d start=$([DateTime]::UtcNow.ToString('o'))"
 $dir = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
+$priorLocal = $env:LOCALAPPDATA
 try {
+    $env:LOCALAPPDATA = Join-Path $dir 'settings-home'
+    $settingsDir = Join-Path $env:LOCALAPPDATA 'KeyInk'
+    [void][IO.Directory]::CreateDirectory($settingsDir)
+    $settingsFile = Join-Path $settingsDir 'settings.json'
+    [IO.File]::WriteAllText($settingsFile, '{"version":1,"auto_commit_unique":false,"orientation":"vertical"}')
     if (-not $IsWindows -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
         throw 'Windows x64 PowerShell STA required'
     }
@@ -118,6 +124,7 @@ entries_sha256='$digest'
     }
     Write-Host 'P03.04B2d source unchanged OK'
 } finally {
+    $env:LOCALAPPDATA = $priorLocal
     if (Test-Path -LiteralPath $dir) {
         Remove-Item -LiteralPath $dir -Recurse -Force
     }

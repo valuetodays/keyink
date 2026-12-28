@@ -56,7 +56,7 @@ impl<D: Snapshot> Driver<D> {
     pub fn panel(&self, focus: &Focus) -> Option<super::panel::Panel> {
         let bridge = self.0.borrow();
         let view = bridge.view(focus)?;
-        if bridge.session.has_pending() || view.items.len() > 5 {
+        if bridge.session.has_pending() || view.items.len() > 9 {
             return None;
         }
         let mut header = view.code.to_owned();
@@ -70,6 +70,18 @@ impl<D: Snapshot> Driver<D> {
             lines.push(format!("{}. {item}", index + 1));
         }
         Some(super::panel::Panel { lines })
+    }
+
+    pub fn set_marks(&self, marks: keyink_core::routing::Marks) {
+        self.0.borrow_mut().marks = marks;
+    }
+
+    pub fn english(&self) -> bool {
+        self.0.borrow().session.language() == keyink_core::routing::Language::English
+    }
+
+    pub fn code_len(&self) -> usize {
+        self.0.borrow().session.code().len()
     }
 
     pub fn test(&self, focus: &Focus, key: Key) -> bool {

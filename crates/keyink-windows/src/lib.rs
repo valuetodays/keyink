@@ -40,6 +40,7 @@ pub struct View<'a> {
 
 pub struct Bridge<D> {
     active: Option<Focus>,
+    marks: Marks,
     session: Session<D>,
 }
 
@@ -47,6 +48,7 @@ impl<D: Snapshot> Bridge<D> {
     pub fn new(data: Arc<D>, size: NonZeroUsize, policy: Policy) -> Self {
         Self {
             active: None,
+            marks: Marks::Chinese,
             session: Session::new(data, size, policy),
         }
     }
@@ -115,7 +117,10 @@ impl<D: Snapshot> Bridge<D> {
             Key::Virtual(0x21) if composing => Event::Previous,
             Key::Virtual(0x22) if composing => Event::Next,
             Key::Mark(c @ (',' | '.' | '!' | '?' | ';' | ':' | '(' | ')')) => {
-                Event::Mark(c, Marks::Chinese)
+                if !composing && self.marks == Marks::Ascii {
+                    return None;
+                }
+                Event::Mark(c, self.marks)
             }
             _ => return None,
         })

@@ -23,7 +23,13 @@ try {
         }
     }
     $temp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
+    $priorLocal = $env:LOCALAPPDATA
     try {
+        $env:LOCALAPPDATA = Join-Path $temp 'settings-home'
+        $settingsDir = Join-Path $env:LOCALAPPDATA 'KeyInk'
+        [void][IO.Directory]::CreateDirectory($settingsDir)
+        $settingsFile = Join-Path $settingsDir 'settings.json'
+        [IO.File]::WriteAllText($settingsFile, '{"version":1,"auto_commit_unique":false,"orientation":"vertical"}')
         foreach ($profile in 'debug', 'release') {
             $folder = Join-Path $temp $profile
             [void][IO.Directory]::CreateDirectory($folder)
@@ -81,6 +87,21 @@ try {
             })
             Remove-Item -LiteralPath $activeFile
             Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
+            $savedSettings = [IO.File]::ReadAllText($settingsFile)
+            Write-TestSnapshot $baseFile "keyink-v1`naaaa`t甲`t乙`t丙`t丁`t戊`t己`t庚`nqvlf`t急转`n"
+            Remove-Item -LiteralPath $settingsFile
+            [ProbeCheck]::RunSettings($copy, $service, 1)
+            [IO.File]::WriteAllText($settingsFile, '{"version":1,"auto_commit_unique":false,"fifth_key":"first","page_size":4,"orientation":"vertical","shift_toggle":false,"ctrl_period":false,"ascii_dot_after_digit":false}')
+            [ProbeCheck]::RunSettings($copy, $service, 2)
+            $invalid = '{"version":1,"auto_commit_unique":false,"page_size":0}'
+            [IO.File]::WriteAllText($settingsFile, $invalid)
+            [ProbeCheck]::RunSettings($copy, $service, 3)
+            if ([IO.File]::ReadAllText($settingsFile) -cne $invalid) {
+                throw 'Bad settings overwritten'
+            }
+            [IO.File]::WriteAllText($settingsFile, $savedSettings)
+            Write-TestSnapshot $baseFile "keyink-v1`nqvlf`t急转`n"
+            Write-Output "P04.02 profile=$profile default/custom/invalid OK"
             Write-Output "HOSTS profile=$profile replacement/fallback/unavailable/survivor OK"
             [ProbeCheck]::RunAutomatic($copy, $service, '急转')
             Write-TestSnapshot $activeFile "keyink-v1`nqvlf`t键墨`t急转`n"
@@ -122,6 +143,7 @@ try {
             Write-Output "P03.07A profile=$profile missing/base/active/digest-fallback/malformed/oversize OK"
         }
     } finally {
+        $env:LOCALAPPDATA = $priorLocal
         if (Test-Path -LiteralPath $temp) {
             Remove-Item -LiteralPath $temp -Recurse -Force
         }

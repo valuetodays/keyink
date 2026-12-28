@@ -31,8 +31,15 @@ impl Rect {
 
 /// Prefer below, then above. Hide when neither side fits without covering text.
 pub fn place(caret: Rect, work: Rect, dpi: u32, rows: usize) -> Option<Rect> {
+    if rows > 6 {
+        return None;
+    }
+    layout(caret, work, dpi, rows, false)
+}
+
+pub fn layout(caret: Rect, work: Rect, dpi: u32, lines: usize, horizontal: bool) -> Option<Rect> {
     if !(48..=768).contains(&dpi)
-        || !(1..=6).contains(&rows)
+        || !(1..=10).contains(&lines)
         || caret.left > caret.right
         || caret.top >= caret.bottom
         || caret.left < work.left
@@ -43,7 +50,12 @@ pub fn place(caret: Rect, work: Rect, dpi: u32, rows: usize) -> Option<Rect> {
         return None;
     }
     let scale = |n: i32| (n * dpi as i32 + 48) / 96;
-    let width = scale(320).min(work.right.checked_sub(work.left)?);
+    let (rows, desired) = if horizontal {
+        (lines.min(2), (110 * (lines as i32 - 1)).max(320))
+    } else {
+        (lines, 320)
+    };
+    let width = scale(desired).min(work.right.checked_sub(work.left)?);
     if width < scale(96) {
         return None;
     }
@@ -141,6 +153,18 @@ mod tests {
             }
         }
         assert_eq!(cases, 360);
+    }
+
+    #[test]
+    fn nine_candidates_fit_in_two_rows_or_ten() {
+        let work = Rect::new(0, 0, 800, 600);
+        let caret = Rect::new(780, 2, 781, 20);
+        let row = layout(caret, work, 96, 10, true).unwrap();
+        assert_eq!(row.right - row.left, 800);
+        assert_eq!(row.bottom - row.top, 68);
+        let column = layout(caret, work, 96, 10, false).unwrap();
+        assert_eq!(column.bottom - column.top, 292);
+        assert!(layout(caret, work, 96, 11, true).is_none());
     }
 
     #[test]

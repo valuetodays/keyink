@@ -3,8 +3,10 @@ mod data;
 
 use super::*;
 pub(super) use data::Data;
+use keyink_core::routing::Marks;
 use keyink_core::session::{Commit, Fifth, Outcome, Policy, Unique};
 use keyink_windows::edits::{Driver, Reply, Step};
+use keyink_windows::settings::{FifthKey, Orientation, Settings};
 use keyink_windows::{Access, Bridge, Focus, Key};
 use std::num::NonZeroUsize;
 use std::rc::{Rc, Weak};
@@ -12,7 +14,13 @@ use std::sync::Arc;
 
 pub(super) type Batch = std::cell::Cell<Vec<keyink_windows::edits::Edit<Data>>>;
 
+// The DLL's writable storage is private to each host process.
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
 pub(super) struct Engine {
+    settings: Settings,
+    marks: Marks,
+    digit: bool,
     tap: keyboard::Tap,
     predicted_mark: Option<(usize, char)>,
     driver: Driver<Data>,
@@ -31,10 +39,28 @@ impl Engine {
     }
 
     pub(super) fn from_data(data: Arc<Data>) -> Option<Self> {
+        // The explicit diagnostic binding replays the original P03 fixtures.
+        let settings = Settings {
+            auto_commit_unique: false,
+            orientation: Orientation::Vertical,
+            ..Settings::default()
+        };
+        Self::configured(data, settings)
+    }
+
+    pub(super) fn configured(data: Arc<Data>, settings: Settings) -> Option<Self> {
+        let marks = if settings.chinese_punctuation {
+            Marks::Chinese
+        } else {
+            Marks::Ascii
+        };
         Some(Self {
+            settings,
+            marks,
+            digit: false,
             tap: keyboard::Tap::default(),
             predicted_mark: None,
-            driver: Self::driver(&data)?,
+            driver: Self::driver(&data, settings, marks)?,
             data,
             popup: None,
             retry: None,
@@ -45,20 +71,30 @@ impl Engine {
         })
     }
 
-    fn driver(data: &Arc<Data>) -> Option<Driver<Data>> {
+    fn driver(data: &Arc<Data>, settings: Settings, marks: Marks) -> Option<Driver<Data>> {
         let policy = Policy {
-            unique: Unique::Manual,
-            fifth: Fifth::Visible,
+            unique: if settings.auto_commit_unique {
+                Unique::Auto
+            } else {
+                Unique::Manual
+            },
+            fifth: match settings.fifth_key {
+                FifthKey::Visible => Fifth::Visible,
+                FifthKey::First => Fifth::First,
+                FifthKey::Wait => Fifth::Wait,
+            },
         };
-        let bridge = Bridge::new(data.clone(), NonZeroUsize::new(5)?, policy);
-        Some(Driver::new(bridge))
+        let size = NonZeroUsize::new(usize::from(settings.page_size))?;
+        let driver = Driver::new(Bridge::new(data.clone(), size, policy));
+        driver.set_marks(marks);
+        Some(driver)
     }
 
     fn advance(&mut self) -> bool {
         let Some((_, focus)) = &mut self.document else {
             return false;
         };
-        let Some(next) = Self::driver(&self.data) else {
+        let Some(next) = Self::driver(&self.data, self.settings, self.marks) else {
             return false;
         };
         *focus = next.focus(Access::Editable);
@@ -67,7 +103,17 @@ impl Engine {
         true
     }
 
+    pub(super) fn blur(&mut self) {
+        self.reset();
+        if !self.settings.remember_language_per_app && self.driver.english() {
+            let focus = self.driver.focus(Access::Editable);
+            self.driver.press(&focus, Key::ShiftTap);
+            self.driver.deactivate();
+        }
+    }
+
     pub(super) fn reset(&mut self) {
+        self.digit = false;
         self.tap.interrupt();
         self.predicted_mark = None;
         self.popup = None;
@@ -118,7 +164,9 @@ impl Engine {
             return;
         }
         if let Some(pos) = layout {
-            self.popup = crate::popup::Popup::refresh(previous, &panel, pos.rect, pos.dpi);
+            let horizontal = self.settings.orientation == Orientation::Horizontal;
+            self.popup =
+                crate::popup::Popup::refresh(previous, &panel, pos.rect, pos.dpi, horizontal);
         } else if !release {
             self.retry = Some(vk);
         }
@@ -142,7 +190,13 @@ impl Engine {
         let current = self.document.as_ref();
         if current.is_none_or(|(id, _)| id.0 != identity.0) {
             self.reset();
-            self.document = Some((identity, self.driver.focus(Access::Editable)));
+            let focus = self.driver.focus(Access::Editable);
+            if self.settings.remember_language_per_app
+                && self.driver.english() != ENGLISH.load(Ordering::Relaxed)
+            {
+                self.driver.press(&focus, Key::ShiftTap);
+            }
+            self.document = Some((identity, focus));
         }
         if keys.epoch.load(Ordering::Acquire) != epoch {
             self.reset();
@@ -150,8 +204,9 @@ impl Engine {
         }
         let prediction = self.predicted_mark.take();
         let pending = self.pending.upgrade();
+        let after_digit = std::mem::take(&mut self.digit);
         if stroke.shift() {
-            if pending.is_some() {
+            if !self.settings.shift_toggle || pending.is_some() {
                 self.tap.interrupt();
                 return false;
             }
@@ -163,6 +218,9 @@ impl Engine {
             }
             if let Some((_, focus)) = &self.document {
                 self.driver.press(focus, Key::ShiftTap);
+                if self.settings.remember_language_per_app {
+                    ENGLISH.store(self.driver.english(), Ordering::Relaxed);
+                }
             }
             self.reset();
             return false;
@@ -170,7 +228,27 @@ impl Engine {
         self.tap.interrupt();
         let test = matches!(stroke.phase, Phase::Test);
         let vk = stroke.vk;
+        if self.settings.ctrl_period && stroke.ctrl_period() {
+            if !test && stroke.flags & (1 << 30) == 0 {
+                self.marks = match self.marks {
+                    Marks::Chinese => Marks::Ascii,
+                    Marks::Ascii => Marks::Chinese,
+                };
+                self.driver.set_marks(self.marks);
+            }
+            return true;
+        }
         let key = stroke.key();
+        // Passed digits may get only a Test callback. Keep one bit, never read host text.
+        if self.settings.ascii_dot_after_digit && pending.is_none() && self.driver.code_len() == 0 {
+            if matches!(key, Key::Virtual(0x30..=0x39 | 0x60..=0x69)) {
+                self.digit = true;
+                return false;
+            }
+            if after_digit && matches!(key, Key::Mark('.')) {
+                return false;
+            }
+        }
         // A declined test can cancel an unmatched prefix. Never reinterpret
         // its down callback as a new idle punctuation event.
         let mark = match key {
@@ -223,6 +301,7 @@ impl Engine {
             self.predicted_mark = mark;
             return true;
         }
+        let rollover = letter && self.driver.code_len() == 4;
         match self.driver.press(focus, key) {
             Step::Other(Outcome::Pass) => false,
             Step::Other(_) => true,
@@ -233,7 +312,7 @@ impl Engine {
                     batch.set(tail);
                     self.selected = true;
                     // A fifth letter commits the old word and starts the next.
-                    if letter && self.held.len() < 31 && self.advance() {
+                    if rollover && self.held.len() < 31 && self.advance() {
                         if let Some((_, next)) = &self.document {
                             self.driver.press(next, key);
                         }

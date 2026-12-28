@@ -528,6 +528,50 @@ public static class ProbeCheck {
         }
         try {
             State();
+            if (settingsCase != 0) {
+                bool custom = settingsCase == 2;
+                foreach (char key in "QVLF") {
+                    press(key);
+                }
+                Panel(ctx, custom);
+                if (custom) {
+                    press(32);
+                }
+                Check(ctx.Written == "急转" && ctx.Writes == 1, "unique policy");
+                foreach (char key in "AAAA") {
+                    press(key);
+                }
+                Box page = Panel(ctx, true);
+                press(34);
+                Box tail = Panel(ctx, true);
+                Check((page.Bottom - page.Top > tail.Bottom - tail.Top) == custom, "row layout");
+                press(81);
+                Check(ctx.Written == (custom ? "急转甲" : "急转己"), "fifth key");
+                press(27);
+                Pass(51, "digit");
+                Mark('.', custom);
+                State(17);
+                if (custom) {
+                    Pass(190, "ctrl period disabled");
+                } else {
+                    press(190);
+                }
+                State();
+                Mark('.', custom);
+                Check(ctx.Written == (custom ? "急转甲。。" : "急转己"), "punctuation");
+                Begin();
+                End(!custom);
+                Check(focus(sink, 0) == 0 && focus(sink, 1) == 0, "language focus");
+                if (custom) {
+                    press(65);
+                    press(27);
+                } else {
+                    Pass(65, "remember English");
+                    Begin();
+                    End(true);
+                }
+                return;
+            }
             press(65);
             Begin();
             Check(test(sink, ptr, (UIntPtr)16, (IntPtr)(1 << 30), out int repeat) == 0
@@ -644,7 +688,7 @@ public static class ProbeCheck {
                 parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             SetFocus(ctx.Window);
             Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
-            if (keyboard) {
+            if (keyboard || settingsCase != 0) {
                 KeyboardReplay(ctx, ptr, sink, Press);
                 return;
             }
@@ -1176,6 +1220,18 @@ public static class ProbeCheck {
         NativeLibrary.Free(module);
         if (replace == null) {
             Console.WriteLine("done");
+        }
+    }
+
+    [ThreadStatic]
+    private static int settingsCase;
+
+    public static void RunSettings(string path, Guid service, int mode) {
+        try {
+            settingsCase = mode;
+            RunAutomatic(path, service, "急转");
+        } finally {
+            settingsCase = 0;
         }
     }
 
