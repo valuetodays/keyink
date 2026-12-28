@@ -44,14 +44,14 @@ fn main() {
     let old = store.publish(&[]).unwrap();
     let original = old.snapshot.lookup("qvlf").to_vec();
     assert_eq!(original.len(), 2);
-    let mut s = session(old.snapshot);
+    let mut s = session(old.snapshot.clone());
     s.handle(Event::Edit(Input::Letter('q')));
     let active = store.publish(&[Source {
         dir: &input,
         priority: 1,
     }]);
     let active = active.unwrap();
-    s.replace_snapshot(active.snapshot);
+    s.replace_snapshot(active.snapshot.clone());
     for key in "vlf".chars() {
         s.handle(Event::Edit(Input::Letter(key)));
     }
@@ -67,6 +67,27 @@ fn main() {
     assert_eq!(s.complete(&ticket, |_| panic!()), Commit::Stale);
     let disabled = store.publish(&[]).unwrap();
     assert!(disabled.snapshot.lookup("qvlf") == original);
+    if let Some(dir) = std::env::args_os().nth(2) {
+        use std::io::Write;
+
+        let original = old.snapshot.snapshot_v1().expect("base snapshot");
+        let enabled = active.snapshot.snapshot_v1().expect("extended snapshot");
+        let restored = disabled.snapshot.snapshot_v1().expect("restored snapshot");
+        assert!(original == restored && original != enabled);
+        let outputs = [
+            ("base", original),
+            ("enabled", enabled),
+            ("restored", restored),
+        ];
+        for (name, contents) in outputs {
+            let file = Path::new(&dir).join(name);
+            let mut writer = fs::File::create_new(file).expect("new snapshot file");
+            writer
+                .write_all(contents.as_bytes())
+                .expect("snapshot write");
+        }
+        println!("P03.04B2d three snapshots, byte-exact restoration OK");
+    }
     fs::remove_dir_all(temp).unwrap();
     println!("P02.06 verified base, derived code, old session, commit, stale and disable");
 }

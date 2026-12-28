@@ -74,3 +74,15 @@ Windows 两种构建逐轮注入模拟线程、文档和上下文，检查无顶
 标准 Edit 通过焦点、样式和范围预检后，使用五笔 Driver，五项一页，手动确认，顶字取当前页首项。暂只路由无修饰键，修饰组合和 Caps Lock 透传。焦点或上下文变化撤销旧组合。同步写会话在新 cookie 内重新检查原上下文与权限，通过 [InsertTextAtSelection](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinsertatselection-inserttextatselection) 提交 UTF-16。写入拒绝允许手动重选，权限丢失撤销组合。没有异步降级。此阶段用隐藏 Edit 窗口和模拟 TSF 文档测试，未接入候选窗口、系统注册和普通应用验收。
 
 [首轮 CI #88](https://github.com/valuetodays/keyink/actions/runs/52248375156) 合成提交通过，随后增加隐藏控件最终内容断言与管理端 Compiled::snapshot_v1 有序导出。导出仅供可信加载器在内存中传递，超限整份拒绝。测试宿主只对自身创建的隐藏控件应用插入并读回三个 UTF-16 码元，不记录内容。正式 DLL 不使用窗口消息模拟输入。
+
+[PR #32](https://github.com/valuetodays/keyink/pull/32) [CI #89](https://github.com/valuetodays/keyink/actions/runs/52248674128) 和 [Main CI #90](https://github.com/valuetodays/keyink/actions/runs/52248932755) Windows 95/95，Ubuntu 93/93，各有合成校验 6/6。main 25caf105f8884539fd456d65cefaae863d4dbf71。正式 DLL 在隐藏 Edit 完成六轮合成回放。
+
+## P03.04B2d 全量外置词库与正式 DLL
+
+在 Windows x64 仓库根目录针对固定原表执行。脚本离线运行，需 PowerShell 7、Rust 和 MSVC。
+
+```bash
+pwsh -STA -NoProfile -File scripts/test-full-dictionary.ps1 "/path/to/wubi86.dict.yaml"
+```
+
+管理端从同一原表生成基础、启用合成扩展、停用扩展三份有序快照，要求恢复版与基础版逐字节相等。每次重新创建处理器，激活前绑定完整快照。每轮检查 25 个一级简码、键与墨的四码、qvlf 首选和扩展汉字，以及 fpgc 九页 45 项。前 29 次比对固定预期，后 45 次按快照顺序逐项比对，最终读回隐藏 Edit。只记录汇总数据。使用模拟 TSF 文档和真实 Windows 控件，不验证运行中热切换或真实桌面宿主。结束时清理临时快照，原表不入库。
