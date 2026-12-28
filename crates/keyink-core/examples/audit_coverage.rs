@@ -204,6 +204,8 @@ mod tests {
         assert_eq!(index.missing(&grade, 3), grade);
         assert!(!index.valid_stems());
         index.add("甲", "xyz", None);
+        assert!(!index.valid_stems());
+        index.add("甲", "xya", None);
         assert!(index.valid_stems());
         assert_eq!(index.missing(&grade, 3), ['乙']);
     }
