@@ -228,15 +228,15 @@ std::wstring transaction_id(const std::wstring& dll) {
 }
 
 std::wstring read_string(const std::wstring& path, const wchar_t* name) {
-    DWORD bytes = 0;
-    require(RegGetValueW(HKEY_LOCAL_MACHINE, path.c_str(), name, RRF_RT_REG_SZ,
-        nullptr, nullptr, &bytes) == ERROR_SUCCESS && bytes >= sizeof(wchar_t)
-        && bytes <= 65536 && bytes % sizeof(wchar_t) == 0, "missing or malformed value");
+    // Use the byte count actually copied, not the capacity estimate.
+    DWORD bytes = 65536;
     std::wstring value(bytes / sizeof(wchar_t), L'\0');
-    const DWORD size = bytes;
     require(RegGetValueW(HKEY_LOCAL_MACHINE, path.c_str(), name, RRF_RT_REG_SZ,
-        nullptr, value.data(), &bytes) == ERROR_SUCCESS && size == bytes && value.back() == L'\0',
-        "registration changed during read");
+        nullptr, value.data(), &bytes) == ERROR_SUCCESS, "read registration string");
+    require(bytes >= sizeof(wchar_t) && bytes <= 65536 && bytes % sizeof(wchar_t) == 0,
+        "malformed registration size");
+    value.resize(bytes / sizeof(wchar_t));
+    require(value.back() == L'\0', "unterminated registration string");
     value.pop_back();
     return value;
 }
