@@ -1,4 +1,4 @@
-// Disposable Windows CI only. The probe must never become the default TIP.
+// Disposable Windows CI only. Neither profile may become the default TIP.
 #include <windows.h>
 #include <msctf.h>
 #include <wrl/client.h>
@@ -11,6 +11,16 @@
 
 using Microsoft::WRL::ComPtr;
 namespace {
+#ifdef KEYINK_PRODUCT
+constexpr GUID service{0x3b9a748e, 0x539a, 0x48be, {0x81,0xaa,0x2d,0x5e,0xe7,0x07,0xf5,0x20}};
+constexpr GUID profile{0xeb50cbdb, 0xd9ec, 0x4b6c, {0xa4,0xa7,0xb3,0x07,0x8f,0x5d,0x5e,0x00}};
+constexpr LANGID language = 0x0804;
+constexpr wchar_t label[] = L"KeyInk Wubi 86";
+constexpr wchar_t cls[] = L"CLSID\\{3B9A748E-539A-48BE-81AA-2D5EE707F520}";
+const std::wstring machine = std::wstring(L"SOFTWARE\\Classes\\") + cls;
+const std::wstring server = machine + L"\\InprocServer32";
+constexpr wchar_t tip[] = L"SOFTWARE\\Microsoft\\CTF\\TIP\\{3B9A748E-539A-48BE-81AA-2D5EE707F520}";
+#else
 constexpr GUID service{0xa8c9f20e, 0x680b, 0x4ab8, {0x8a,0xa5,0xf8,0xbe,0x0f,0xa8,0xd6,0x41}};
 constexpr GUID profile{0xfd70dc31, 0xfb3a, 0x454e, {0xa7,0x88,0x57,0x03,0x76,0xe4,0x93,0xbe}};
 constexpr LANGID language = 0x0804;
@@ -19,6 +29,7 @@ constexpr wchar_t cls[] = L"CLSID\\{A8C9F20E-680B-4AB8-8AA5-F8BE0FA8D641}";
 const std::wstring machine = std::wstring(L"SOFTWARE\\Classes\\") + cls;
 const std::wstring server = machine + L"\\InprocServer32";
 constexpr wchar_t tip[] = L"SOFTWARE\\Microsoft\\CTF\\TIP\\{A8C9F20E-680B-4AB8-8AA5-F8BE0FA8D641}";
+#endif
 
 void require(bool ok, const char* what) {
     if (!ok) {
@@ -82,14 +93,14 @@ struct Registration {
     void clean_state() {
         require(absent(HKEY_CLASSES_ROOT, cls) && absent(HKEY_LOCAL_MACHINE, machine.c_str())
             && absent(HKEY_LOCAL_MACHINE, tip) && absent(HKEY_CURRENT_USER, tip),
-            "existing or residual probe registration");
+            "existing or residual registration");
     }
-    void verify_conflict() {
+    void verify_conflict(const std::wstring& path) {
         // A second transaction must leave the first one's installation intact.
         Registration other;
         bool refused = false;
         try {
-            other.clean_state();
+            other.install(path, 0);
         } catch (const std::runtime_error&) {
             refused = true;
         }
@@ -120,8 +131,14 @@ struct Registration {
         {
             Key parent(machine);
             root = true;
+            if (fault == 5) {
+                throw Injected{};
+            }
             Key entry(server);
             inproc = true;
+            if (fault == 6) {
+                throw Injected{};
+            }
             entry.write(nullptr, path);
             entry.write(L"ThreadingModel", L"Apartment");
         }
@@ -178,11 +195,12 @@ struct Registration {
     }
     ~Registration() {
         if (!remove()) {
-            std::fprintf(stderr, "probe cleanup incomplete\n");
+            std::fprintf(stderr, "registration cleanup incomplete\n");
         }
     }
 };
 
+#ifndef KEYINK_PRODUCT
 // SDK-typed synthetic document. No OS keyboard events or user text.
 constexpr GUID marker{0x441234c1, 0xa597, 0x45d0, {0x98,0x22,0x11,0x35,0xaa,0x4c,0x14,0x5f}};
 class Document final : public ITfContext, public ITfInsertAtSelection {
@@ -275,6 +293,8 @@ public:
     HRESULT STDMETHODCALLTYPE CreateRangeBackup(TfEditCookie, ITfRange*, ITfRangeBackup**) override { return E_NOTIMPL; }
 };
 
+#endif
+
 struct ActiveProfile {
     ComPtr<ITfInputProcessorProfiles> profiles;
     ComPtr<ITfInputProcessorProfileMgr> api;
@@ -324,6 +344,40 @@ struct ThreadGuard {
     }
 };
 
+#ifdef KEYINK_PRODUCT
+void exercise_product(const std::wstring& expected, int fault) {
+    HMODULE module = GetModuleHandleW(L"keyink_tsf.dll");
+    require(module != nullptr, "registered product not loaded");
+    wchar_t path[32768]{};
+    const DWORD size = GetModuleFileNameW(module, path, 32768);
+    require(size > 0 && size < 32768 && std::filesystem::equivalent(expected, path),
+        "COM loaded unexpected binary");
+    require(GetProcAddress(module, "KeyInkProbeSink") == nullptr, "probe export on product");
+    require(GetProcAddress(module, "KeyInkBindSnapshot") != nullptr, "missing product export");
+
+    ComPtr<ITfThreadMgr> manager;
+    check(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&manager)), "product thread manager");
+    TfClientId client = TF_CLIENTID_NULL;
+    check(manager->Activate(&client), "product thread activation");
+    ThreadGuard thread{manager.Get()};
+    ActiveProfile activation;
+    activation.start();
+    ComPtr<ITfKeystrokeMgr> keyboard;
+    check(manager.As(&keyboard), "product keystroke manager");
+    CLSID foreground{};
+    check(keyboard->GetForeground(&foreground), "product foreground");
+    require(foreground == service, "wrong foreground service");
+    if (fault == 7) {
+        throw Injected{};
+    }
+    activation.stop();
+    check(manager->Deactivate(), "product thread deactivation");
+    thread.manager = nullptr;
+    std::puts("P03.06C DLL identity/foreground/deactivate OK");
+}
+
+#else
 void exercise_keys() {
     Document a, b;
     ComPtr<ITfThreadMgr> manager;
@@ -481,16 +535,30 @@ void exercise_keys() {
     std::puts("keys subscription/identity/probe/focus/context/escape/shortcut/release OK");
 }
 
+#endif
+
+#ifdef KEYINK_PRODUCT
+void run(const std::string_view build) {
+    require(build == "debug" || build == "release", "unknown build");
+    const auto file = std::filesystem::path(L"target") / build / L"keyink_tsf.dll";
+    const auto dll = std::filesystem::canonical(file).wstring();
+    for (int fault : {5, 6, 1, 2, 3, 4, 7, 0, 0}) {
+#else
 void run() {
     const auto dll = std::filesystem::canonical(L"target/debug/keyink_tsf_probe.dll").wstring();
     for (int fault : {1, 2, 3, 4, 0, 0}) {
+#endif
         Registration test;
         bool injected = false;
         try {
             test.install(dll, fault);
             test.install(dll, 0);
-            test.verify_conflict();
+            test.verify_conflict(dll);
+#ifdef KEYINK_PRODUCT
+            exercise_product(dll, fault);
+#else
             exercise_keys();
+#endif
             std::puts("registration conflict=refused original=readable");
         } catch (const Injected&) {
             injected = true;
@@ -504,7 +572,14 @@ void run() {
 }
 }
 
+#ifdef KEYINK_PRODUCT
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        return 2;
+    }
+#else
 int main() {
+#endif
     static_assert(sizeof(void*) == 8);
     if (!hosted(L"GITHUB_ACTIONS", L"true") || !hosted(L"KEYINK_RUNNER_ENVIRONMENT", L"github-hosted")) {
         std::fprintf(stderr, "requires a disposable GitHub-hosted runner\n");
@@ -516,7 +591,11 @@ int main() {
     }
     int status = 0;
     try {
+#ifdef KEYINK_PRODUCT
+        run(argv[1]);
+#else
         run();
+#endif
     } catch (const std::exception& error) {
         std::fprintf(stderr, "registration failed: %s\n", error.what());
         status = 1;

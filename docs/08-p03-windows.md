@@ -162,3 +162,13 @@ Windows 合成回放在正式 DLL 中打开五项首页，移动光标切到一�
 在 Windows x64 的 scripts/test-probe.ps1 中保留原有同进程测试。debug 和 release 各启动两个独立 PowerShell STA 子进程，均直接加载相应正式 DLL。第一个在有延迟请求且新组合窗口可见时输出标记并退出，不调用显式停用与释放流程。确认退出码与标记后再启动第二个进程。新进程检查 DLL 初始空闲、候选窗不可见、空格透传、无待写请求，再完成合成输入、精确读回、停用、重新激活与卸载检查。每个子进程超时 60 秒，超时只清理该脚本创建的测试子进程。仅公开阶段标记。
 
 此项验证独立进程生命周期，使用模拟 TSF 文档和真实 Windows 控件。未模拟系统崩溃、系统注册恢复或真实应用重启。实机验收仍暂缓。
+
+[PR #40](https://github.com/valuetodays/keyink/pull/40) 合并至 `74dd859f0acc7506f3183261345227917a8e2bff`。[Main CI #115](https://github.com/valuetodays/keyink/actions/runs/52260424183) Windows 98/98、Ubuntu 95/95，各合成 6/6。Debug 和 Release 独立进程退出及重新加载通过。
+
+## P03.06C 正式 DLL 在隔离 Windows CI 中注册与卸载
+
+仅在 GitHub 托管的一次性 Windows x64 runner 中，由 scripts/verify-registration.ps1 编译独立测试程序。保留 P00 探针。正式 DLL 沿用 CLSID `3b9a748e-539a-48be-81aa-2d5ee707f520`，中文简体 0x0804 使用独立 profile `eb50cbdb-d9ec-4b6c-a4a7-b3078f5d5e00`，标签 KeyInk Wubi 86。两种构建分别在新进程执行，避免进程内 COM 缓存干扰。
+
+先要求目标类和 TIP 项不存在，再依次建立机器范围 COM 类、InprocServer32、Apartment、[注册文本服务](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-register)、键盘类别及[语言配置](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-addlanguageprofile)。要求重复安装可读回，拒绝第二个事务覆盖。核对 CoCreateInstance、实际 DLL 文件、正式导出、类别和配置说明。测试线程激活后检查前台服务 CLSID，当前语言不匹配时沿用探针的临时语言配置，结束移除。不请求设置默认输入法。
+
+每种构建在类键创建、子键创建、COM 值写完、TIP 注册、类别注册、语言配置添加和线程激活后分别注入异常，再正常运行两轮。每轮按逆序清理，重复卸载并检查目标 HKCR、HKLM、HKCU 项。测试只覆盖同一进程可展开的异常，未验证安装中断电、强制结束后的恢复、真实应用输入或用户桌面安装。激活时未绑定用户词库。

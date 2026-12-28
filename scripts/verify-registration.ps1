@@ -22,6 +22,17 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'Registration integration test failed.'
     }
+    & cmd.exe /d /c 'call "%KEYINK_VCVARS%" && cl /nologo /std:c++17 /EHsc /W4 /WX /DKEYINK_PRODUCT /Fo:target\product-registration.obj /Fe:target\product-registration.exe scripts\registration.cpp ole32.lib oleaut32.lib advapi32.lib uuid.lib'
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Product registration harness build failed.'
+    }
+    foreach ($build in 'debug', 'release') {
+        & .\target\product-registration.exe $build
+        if ($LASTEXITCODE -ne 0) {
+            throw "Product registration check failed ($build)."
+        }
+        Write-Output "P03.06C build=$build COM/TSF/rollback/conflict/cleanup OK"
+    }
     $result = 0
 }
 finally {
