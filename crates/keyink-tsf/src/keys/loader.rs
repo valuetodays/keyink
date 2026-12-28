@@ -1,5 +1,6 @@
 //! One background read per unbound processor. No COM or HWND crosses threads.
 use super::engine::{Data, Engine};
+use keyink_windows::settings::{Settings, user_path};
 use sha2::{Digest, Sha256};
 use std::ffi::{OsString, c_void};
 use std::fs::File;
@@ -11,7 +12,8 @@ use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-pub(super) type Slot = Arc<OnceLock<Option<Arc<Data>>>>;
+type Loaded = (Arc<Data>, Settings);
+pub(super) type Slot = Arc<OnceLock<Option<Loaded>>>;
 type Handle = *mut c_void;
 type Callback = unsafe extern "system" fn(Handle, Handle);
 
@@ -92,7 +94,7 @@ pub extern "system" fn KeyInkTestPublish() {
     PUBLISH.store(true, Ordering::Release);
 }
 
-fn discover(module: Handle) -> Option<Arc<Data>> {
+fn discover(module: Handle) -> Option<Loaded> {
     #[cfg(keyink_test_gate)]
     {
         let start = std::time::Instant::now();
@@ -113,6 +115,20 @@ fn discover(module: Handle) -> Option<Arc<Data>> {
     let path = PathBuf::from(OsString::from_wide(&path[..n]));
     let dir = path.parent()?;
     // Never search the host executable's directory, PATH or working directory.
+    fixed(dir)?;
+    let data =
+        read(&dir.join("keyink.snapshot")).or_else(|| read(&dir.join("keyink-base.snapshot")))?;
+    let settings = user_path()
+        .ok()
+        .and_then(|path| {
+            fixed(&path)?;
+            Settings::load(&path).ok()
+        })
+        .unwrap_or_default();
+    Some((data, settings))
+}
+
+fn fixed(dir: &Path) -> Option<()> {
     let drive = match dir.components().next()? {
         std::path::Component::Prefix(prefix) => match prefix.kind() {
             std::path::Prefix::Disk(d) | std::path::Prefix::VerbatimDisk(d) => d,
@@ -125,7 +141,7 @@ fn discover(module: Handle) -> Option<Arc<Data>> {
     if unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
         return None;
     }
-    read(&dir.join("keyink.snapshot")).or_else(|| read(&dir.join("keyink-base.snapshot")))
+    Some(())
 }
 
 fn read(path: &Path) -> Option<Arc<Data>> {

@@ -33,6 +33,10 @@ impl Stroke {
         matches!(self.vk, 16 | 160 | 161)
     }
 
+    pub(super) fn ctrl_period(self) -> bool {
+        self.vk == 0xbe && held(17) && ![16, 18, 91, 92].into_iter().any(held)
+    }
+
     fn right(self) -> bool {
         self.vk == 161 || (self.vk == 16 && self.scan() == 0x36)
     }

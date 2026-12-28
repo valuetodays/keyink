@@ -1,6 +1,6 @@
 //! Non-activating, keyboard-only popup. All handles stay on their creating STA.
 //! Use a system STATIC bitmap so no DLL window procedure or title holds input.
-use keyink_windows::panel::{Panel, Rect, place};
+use keyink_windows::panel::{Panel, Rect, layout};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
@@ -93,7 +93,7 @@ impl Drop for MemoryDc {
     }
 }
 
-fn render(panel: &Panel, w: i32, h: i32, dpi: u32) -> Option<Graphic> {
+fn render(panel: &Panel, w: i32, h: i32, dpi: u32, horizontal: bool) -> Option<Graphic> {
     let scale = |n: i32| (n * dpi as i32 + 48) / 96;
     // SAFETY: bounded geometry from place. Release the screen DC immediately.
     // Declare the memory DC last so it is destroyed before either GDI object.
@@ -134,8 +134,15 @@ fn render(panel: &Panel, w: i32, h: i32, dpi: u32) -> Option<Graphic> {
         }
         SetBkMode(dc.0, 1);
         for (i, line) in panel.lines().iter().enumerate() {
-            let y = scale(6) + i as i32 * scale(28);
-            let mut row = Rect::new(scale(10), y, w - scale(10), y + scale(28));
+            let pad = scale(10);
+            let (index, left, right) = if horizontal && i > 0 {
+                let cell = (w - 2 * pad) / (panel.lines().len() as i32 - 1);
+                (1, pad + (i as i32 - 1) * cell, pad + i as i32 * cell)
+            } else {
+                (i as i32, pad, w - pad)
+            };
+            let y = scale(6) + index * scale(28);
+            let mut row = Rect::new(left, y, right, y + scale(28));
             if i == 1 {
                 FillRect(dc.0, &row, GetSysColorBrush(13));
                 SetTextColor(dc.0, GetSysColor(14));
@@ -163,7 +170,13 @@ pub struct Popup {
 
 impl Popup {
     /// Consume the old popup so any failed refresh also removes stale content.
-    pub fn refresh(previous: Option<Self>, panel: &Panel, caret: Rect, dpi: u32) -> Option<Self> {
+    pub fn refresh(
+        previous: Option<Self>,
+        panel: &Panel,
+        caret: Rect,
+        dpi: u32,
+        horizontal: bool,
+    ) -> Option<Self> {
         // SAFETY: system class only, no callback into Rust. All strings remain
         // valid through their calls. No activation, taskbar entry or caption.
         unsafe {
@@ -179,10 +192,10 @@ impl Popup {
             if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
                 return None;
             }
-            let rect = place(caret, info.work, dpi, panel.lines().len())?;
+            let rect = layout(caret, info.work, dpi, panel.lines().len(), horizontal)?;
             let (x, y) = (rect.left, rect.top);
             let (w, h) = (rect.right - x, rect.bottom - y);
-            let bitmap = render(panel, w, h, dpi)?;
+            let bitmap = render(panel, w, h, dpi, horizontal)?;
             let popup = if let Some(mut existing) = previous {
                 // Replace only after rendering. STATIC may return its own copy.
                 let old = SendMessageW(existing.hwnd, 0x0172, 0, bitmap.0 as isize) as Handle;
@@ -301,8 +314,9 @@ mod tests {
             for dpi in [96, 120, 144, 168, 192] {
                 let panel = driver.panel(&focus).unwrap();
                 let caret = Rect::new(x, y, x, y + 20);
-                let expected = place(caret, work, dpi, panel.lines().len()).unwrap();
-                let popup = Popup::refresh(None, &panel, caret, dpi).unwrap();
+                let expected =
+                    keyink_windows::panel::place(caret, work, dpi, panel.lines().len()).unwrap();
+                let popup = Popup::refresh(None, &panel, caret, dpi, false).unwrap();
                 let hwnd = popup.hwnd;
                 let mut actual = Rect::default();
                 assert_ne!(GetWindowRect(hwnd, &mut actual), 0);

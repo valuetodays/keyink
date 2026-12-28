@@ -108,7 +108,7 @@ impl Keys {
         self.window.set(0);
         self.epoch.fetch_add(1, Ordering::AcqRel);
         if let Some(mut engine) = self.engine.take() {
-            engine.reset();
+            engine.blur();
             self.engine.set(Some(engine));
         }
     }
@@ -272,8 +272,8 @@ unsafe fn route(s: This, ctx: This, stroke: Stroke, e: *mut i32) -> i32 {
         let epoch = keys.epoch.load(Ordering::Acquire);
         let mut engine = keys.engine.take();
         if engine.is_none() && matches!(phase, Phase::Test) && !keys.bound.get() {
-            if let Some(Some(data)) = keys.automatic.get().and_then(|slot| slot.get()) {
-                engine = engine::Engine::from_data(data.clone());
+            if let Some(Some((data, settings))) = keys.automatic.get().and_then(|slot| slot.get()) {
+                engine = engine::Engine::configured(data.clone(), *settings);
             }
         }
         let release = matches!(phase, Phase::Up) && !stroke.shift();

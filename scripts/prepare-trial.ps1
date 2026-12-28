@@ -34,7 +34,7 @@ try {
         if ($LASTEXITCODE -ne 0 -or $info -notcontains 'host: x86_64-pc-windows-msvc') {
             throw 'Requires the Windows x64 MSVC toolchain'
         }
-        cargo build --locked --offline --release --target-dir target --target x86_64-pc-windows-msvc -p keyink-dict -p keyink-tsf
+        cargo build --locked --offline --release --target-dir target --target x86_64-pc-windows-msvc -p keyink-dict -p keyink-tsf -p keyink-windows
         if ($LASTEXITCODE -ne 0) {
             throw 'Release build failed'
         }
@@ -48,6 +48,7 @@ try {
         }
         $stage = $scratch
         $copy = Join-Path $stage 'keyink_tsf.dll'
+        [IO.File]::Copy((Join-Path $bin 'keyink-settings.exe'), (Join-Path $stage 'keyink-settings.exe'), $false)
         [IO.File]::Copy($dll, $copy, $false)
         if ((Get-FileHash -LiteralPath $dll).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {
             throw 'DLL verification failed'
@@ -60,7 +61,7 @@ try {
     }
 } finally {
     if ($stage) {
-        foreach ($name in 'keyink_tsf.dll', 'keyink-base.snapshot', 'keyink.snapshot') {
+        foreach ($name in 'keyink-settings.exe', 'keyink_tsf.dll', 'keyink-base.snapshot', 'keyink.snapshot') {
             [IO.File]::Delete((Join-Path $stage $name))
         }
         [IO.Directory]::Delete($stage)
