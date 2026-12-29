@@ -1,6 +1,6 @@
 use super::*;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 thread_local! {
@@ -17,10 +17,21 @@ pub(super) fn mark(name: &'static str) {
 
 const PARTS: &str = "header digest rows canonical finish";
 
-fn measure(bytes: &[u8], rows: usize, number: u64) -> Vec<u128> {
+fn tree_parse(bytes: &[u8]) -> Result<Revision, Error> {
+    let mut seen = BTreeSet::new();
+    Revision::parse_with(bytes, move |line| {
+        let within_limit = seen.len() < ROW_LIMIT;
+        within_limit && seen.insert(line)
+    })
+}
+
+fn measure(bytes: &[u8], rows: usize, number: u64, tree: bool) -> Vec<u128> {
     POINTS.set(Some(Vec::with_capacity(5)));
     let start = Instant::now();
-    let parsed = Revision::parse(bytes);
+    let parsed = match tree {
+        true => tree_parse(bytes),
+        false => Revision::parse(bytes),
+    };
     mark("finish");
     let points = POINTS.take().unwrap();
     assert_eq!(points.len(), 5);
@@ -76,10 +87,16 @@ pub(super) fn replay(rows: usize, revision: &Revision) {
     let bytes = revision.export().unwrap();
     let document = std::str::from_utf8(&bytes).unwrap();
     let mut samples = Vec::new();
+    let mut control = Vec::new();
     let mut trials = Vec::new();
     for step in 0..22 {
-        let times = measure(&bytes, rows, revision.number());
         let hash_first = step % 2 == 0;
+        let a = measure(&bytes, rows, revision.number(), !hash_first);
+        let b = measure(&bytes, rows, revision.number(), hash_first);
+        let (times, baseline) = match hash_first {
+            true => (a, b),
+            false => (b, a),
+        };
         let first = distinct(document, hash_first, rows);
         let second = distinct(document, !hash_first, rows);
         let (tree, hash) = match hash_first {
@@ -89,10 +106,18 @@ pub(super) fn replay(rows: usize, revision: &Revision) {
         let rules = build(document, revision.number());
         if step >= 2 {
             samples.push(times);
+            control.push(baseline);
             trials.push([tree, hash, rules]);
         }
     }
     profile::report("P05.12C", rows, PARTS, samples);
+    profile::report("P05.12D", rows, PARTS, control);
+    let mut seen = HashSet::new();
+    for line in document.lines().skip(2) {
+        assert!(seen.insert(line));
+    }
+    let capacity = seen.capacity();
+    println!("P05.12D rows={rows} capacity={capacity}");
     assert_eq!(trials.len(), 20);
     for (index, stage) in ["tree", "hash", "build"].into_iter().enumerate() {
         trials.sort_unstable_by_key(|trial| trial[index]);
@@ -112,14 +137,18 @@ fn fixture(lines: &str) -> Vec<u8> {
 fn reject_invalid_rows_even_with_valid_checksum() {
     let mut good = fixture("A\tq\t甲\nP\tq\t甲\n");
     assert!(Revision::parse(&good).is_ok());
+    assert!(tree_parse(&good).is_ok());
     good[0] ^= 1;
+    assert!(matches!(tree_parse(&good), Err(Error::Invalid)));
     assert!(matches!(Revision::parse(&good), Err(Error::Invalid)));
     for lines in [
         "A\tq\t甲\nA\tq\t乙\nA\tq\t甲\n",
         "P\tq\t甲\nA\tq\t甲\n",
         "X\tq\t甲\n",
     ] {
-        let parsed = Revision::parse(&fixture(lines));
+        let bytes = fixture(lines);
+        assert!(matches!(tree_parse(&bytes), Err(Error::Invalid)));
+        let parsed = Revision::parse(&bytes);
         assert!(matches!(parsed, Err(Error::Invalid)));
     }
 }
