@@ -143,3 +143,5 @@ Windows 使用 bash scripts/verify.sh，含 debug 与 release。系统文件对�
 - read 为独立重新打开、校验和解析。
 - overlay 为基于空基础快照构造个人覆盖页。计时不含随后校验和析构。
 - 三段分别报告最近秩 p50、p95 和最大值。首轮不设性能阈值，不拼接各段分位。小样本、热缓存、合成分布，未测大基础表、跨宿主传播、GUI 绘制、实际输入延迟和长期运行。
+
+[CI #218](https://github.com/valuetodays/keyink/actions/runs/52460640651) 两平台在候选期望数组换行处未通过 rustfmt，无实验数据。按差异调整后重跑。
