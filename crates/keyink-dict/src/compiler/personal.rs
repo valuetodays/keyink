@@ -1,4 +1,6 @@
 //! Management-side Wubi86 edits. No file access or input-thread mutation.
+pub mod storage;
+
 use super::{Base, Compiled, Failure, Group, Layer, ordinary};
 use keyink_core::session::Snapshot;
 use std::collections::{BTreeMap, BTreeSet};
