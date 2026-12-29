@@ -173,6 +173,34 @@ fn fingerprint(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
+#[cfg(not(windows))]
+fn replace_file(staged: &Path, target: &Path) -> std::io::Result<()> {
+    fs::rename(staged, target)
+}
+
+#[cfg(windows)]
+fn replace_file(staged: &Path, target: &Path) -> std::io::Result<()> {
+    replace_with_retry(
+        || fs::rename(staged, target),
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
+}
+
+// Only personal dictionary writers wait. Never delay keyboard callbacks or retry file creation.
+#[cfg(windows)]
+fn replace_with_retry(
+    mut replace: impl FnMut() -> std::io::Result<()>,
+    mut wait: impl FnMut(u64),
+) -> std::io::Result<()> {
+    for delay in [2, 4, 8, 16, 32] {
+        match replace() {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => wait(delay),
+            result => return result,
+        }
+    }
+    replace()
+}
+
 pub struct Store {
     root: PathBuf,
 }
@@ -325,7 +353,7 @@ impl Store {
             file.write_all(&bytes)?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&stage, self.root.join("personal.v1"))?;
+            replace_file(&stage, &self.root.join("personal.v1"))?;
             Ok((revision.number, fingerprint(&bytes)))
         })();
         if result.is_err() {
