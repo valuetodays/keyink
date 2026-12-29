@@ -2,7 +2,7 @@
 use super::{Base, Compiled, Edit, Layer, Personal, ordinary};
 use crate::{DATA_LIMIT, ROW_LIMIT, clean, read_file};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -102,6 +102,17 @@ impl Revision {
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        let mut seen = HashSet::new();
+        Self::parse_with(bytes, move |line| {
+            let within_limit = seen.len() < ROW_LIMIT;
+            within_limit && seen.insert(line)
+        })
+    }
+
+    fn parse_with<'a>(
+        bytes: &'a [u8],
+        mut accept: impl FnMut(&'a str) -> bool,
+    ) -> Result<Self, Error> {
         if bytes.len() > DATA_LIMIT {
             return Err(Error::Invalid);
         }
@@ -121,9 +132,8 @@ impl Revision {
             .and_then(|s| s.parse::<u64>().ok())
             .ok_or(Error::Invalid)?;
         let mut data = Personal::default();
-        let mut seen = BTreeSet::new();
         for line in lines {
-            if number == 0 || seen.len() >= ROW_LIMIT || !seen.insert(line) {
+            if number == 0 || !accept(line) {
                 return Err(Error::Invalid);
             }
             insert_rule(&mut data, line)?;
