@@ -1505,6 +1505,9 @@ public static class ProbeCheck {
         Close(0);
         Check(unload() == 0, "host cleanup");
         NativeLibrary.Free(module);
+        if (reload && Environment.GetEnvironmentVariable("KEYINK_HOST_MEMORY") == "1") {
+            Pause("unloaded");
+        }
         if (replace == null) {
             Console.WriteLine("done");
         }
