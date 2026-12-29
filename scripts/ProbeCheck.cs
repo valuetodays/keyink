@@ -1491,6 +1491,13 @@ public static class ProbeCheck {
         if (reload) {
             Pause("reset");
             VerifyReload(1, 10);
+            Pause("scale");
+            for (int sample = 0; sample < 66; sample++) {
+                Check(Console.ReadLine() == "sample", "personal scale command");
+                VerifyReload(1, sample % 2 == 0 ? 9 : 10);
+                Console.WriteLine(System.Diagnostics.Stopwatch.GetTimestamp());
+                Console.Out.Flush();
+            }
             Pause("survivor");
             VerifyReload(1, 7);
         }
