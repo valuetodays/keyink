@@ -72,3 +72,15 @@ P05.06 首先提供内存字节导出与整份恢复接口，复用相同格式�
 | 升级后另一写者新增词条，或备份被另一份有效文件替换 | 回滚拒绝，保留最新数据 |
 
 执行 cargo test --locked -p keyink-dict 与 bash scripts/verify.sh。尚无 v2 格式、安装器升级或自动跨格式迁移。桌面暂缓。
+
+### P05.07B 工程证据
+
+[PR #70](https://github.com/valuetodays/keyink/pull/70) head ab50974086ed71866e44e192d32b278e8842af12。[PR CI #205](https://github.com/valuetodays/keyink/actions/runs/52445998252) 测试 0f8ed15de9062690254879553f966130d003b9ef，[Main CI #206](https://github.com/valuetodays/keyink/actions/runs/52447146509) 测试 73e308a48a2b73e286247a8c08a8872c5c30642f。两轮 Windows 145、Ubuntu 125 次测试通过，生命周期 84 样本，245893、245906 ms。三项升级回放均通过。管理端 v1 同格式工程范围完成。
+
+## P05.08A Windows 自动激活
+
+正式 DLL 在原后台加载任务内完成安装快照校验后，读取 %LOCALAPPDATA%/KeyInk/personal.v1。沿用设置目录与固定本地盘限制，拒绝 KeyInk 目录或词库文件为重解析点。只读，不创建目录，不写用户输入。缺失、超限或损坏时使用原有快照。没有有效安装快照时不单独启用个人词库。显式诊断绑定不参与。
+
+按涉及的编码生成个人候选，保留空组屏蔽，未涉及的编码共享原快照。新处理器自动加载时重读。已激活实例继续沿用已有词库，不承诺编辑后即时刷新。无新增服务。TSF 直接依赖工作区 keyink-dict，不新增第三方包。
+
+Windows debug 和 release 在临时目录中用 QVLF 验证。基础首项急转，个人添加并置顶墨迹后应只写墨迹。破损后应恢复急转，移除后再走原有扩展、损坏及回退回放。单测覆盖同码去重、全部隐藏、新码、基础快照隔离。使用 bash scripts/verify.sh，真实桌面待验。
