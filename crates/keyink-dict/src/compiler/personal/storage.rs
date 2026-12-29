@@ -188,7 +188,20 @@ impl Store {
     }
 
     pub fn edit(&self, code: &str, text: &str, op: Edit) -> Result<u64, Error> {
+        self.edit_checked(None, code, text, op)
+    }
+
+    pub fn edit_checked(
+        &self,
+        expected: Option<u64>,
+        code: &str,
+        text: &str,
+        op: Edit,
+    ) -> Result<u64, Error> {
         self.update(|revision| {
+            if expected.is_some_and(|n| n != revision.number) {
+                return Err(Error::Conflict);
+            }
             let result = revision.data.edit(code, text, op);
             result.map_err(|_| Error::Invalid)
         })
