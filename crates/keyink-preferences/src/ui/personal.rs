@@ -44,7 +44,8 @@ impl Manager {
                 continue;
             }
             if self.visible.len() == 200 {
-                self.dialog.text(STATUS, "仅列出前 200 条，请缩小搜索范围。");
+                self.dialog
+                    .text(STATUS, "仅列出前 200 条，请缩小搜索范围。");
                 return Ok(());
             }
             let kind = match op {
@@ -53,13 +54,17 @@ impl Manager {
                 Edit::Hide => "屏蔽",
                 _ => return Err(READ),
             };
-            if !self.dialog.add(MENU, &format!("{kind}    {code}    {text}")) {
+            if !self
+                .dialog
+                .add(MENU, &format!("{kind}    {code}    {text}"))
+            {
                 return Err(FAILED);
             }
             self.visible.push((code.to_owned(), text.to_owned()));
         }
         let count = self.visible.len();
-        self.dialog.text(STATUS, &format!("匹配 {count} 条个人规则"));
+        self.dialog
+            .text(STATUS, &format!("匹配 {count} 条个人规则"));
         Ok(())
     }
 
