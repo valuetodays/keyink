@@ -122,7 +122,7 @@ try {
     $phases = @('before','one','four','done')
     if ($CheckReload) {
         [void][IO.Directory]::CreateDirectory($folder)
-        $phases = @('before','one','four','manual','personal','reset','survivor','done')
+        $phases = @('before','one','four','manual','personal','reset','scale','survivor','done')
     }
     $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
     $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
@@ -145,6 +145,13 @@ try {
                 }
                 if ($phase -eq 'done') {
                     break
+                }
+                if ($phase -eq 'scale') {
+                    foreach ($proc in $children) {
+                        $proc.StandardInput.WriteLine('go')
+                    }
+                    Measure-PersonalScale ($round * 100 + 1)
+                    continue
                 }
                 if ($phase -eq 'personal') {
                     Publish-Personal ($round * 100) $true
