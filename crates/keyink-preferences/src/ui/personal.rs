@@ -26,6 +26,8 @@ mod scale;
 struct Manager {
     #[cfg(test)]
     timing: (u128, u128),
+    #[cfg(test)]
+    reopen: bool,
     dialog: Dialog,
     root: PathBuf,
     base: Option<Arc<Base>>,
@@ -41,6 +43,8 @@ impl Manager {
         let mut manager = Self {
             #[cfg(test)]
             timing: (0, 0),
+            #[cfg(test)]
+            reopen: false,
             root: root.to_owned(),
             base: None,
             choosing: false,
@@ -239,8 +243,8 @@ impl Manager {
         let old = self.revision.number();
         #[cfg(test)]
         let start = std::time::Instant::now();
-        let result = self.store.edit_checked(Some(old), &code, &text, op);
-        let number = result.map_err(|error| match error {
+        let result = self.store.edit_revision(Some(old), &code, &text, op);
+        let revision = result.map_err(|error| match error {
             Error::Invalid => INVALID_WORD,
             Error::Conflict => "词库已在其他窗口修改，请刷新后重试。",
             Error::Busy => "词库正忙，请稍后重试。",
@@ -248,7 +252,15 @@ impl Manager {
         })?;
         #[cfg(test)]
         let saved = std::time::Instant::now();
-        self.revision = self.store.read().map_err(|_| READ)?;
+        let number = revision.number();
+        #[cfg(test)]
+        let revision = if self.reopen {
+            drop(revision);
+            self.store.read().map_err(|_| READ)?
+        } else {
+            revision
+        };
+        self.revision = revision;
         #[cfg(test)]
         {
             let write = saved.duration_since(start).as_micros();

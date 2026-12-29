@@ -372,3 +372,21 @@ fn held_target_preserves_previous_revision() {
     assert!(fs::read(&path).unwrap() == before);
     assert_eq!(store.edit("q", "乙", Add), Ok(2));
 }
+
+#[test]
+fn returned_revision_matches_disk_and_survives_later_writes() {
+    let temp = Temp::new("returned");
+    let store = Store::new(&temp.0);
+    let first = store.edit_revision(Some(0), "q", "甲", Add).unwrap();
+    assert_eq!(first.number(), 1);
+    let bytes = fs::read(temp.0.join("personal.v1")).unwrap();
+    assert!(first.export().unwrap() == bytes);
+    let same = store.edit_revision(Some(1), "q", "甲", Add).unwrap();
+    assert_eq!(same.number(), 1);
+    assert!(same.export().unwrap() == bytes);
+    assert_eq!(store.edit("q", "乙", Add), Ok(2));
+    let stale = store.edit_revision(Some(1), "q", "甲", Hide);
+    assert!(matches!(stale, Err(Error::Conflict)));
+    assert!(first.export().unwrap() == bytes);
+    assert_eq!(store.read().unwrap().number(), 2);
+}
