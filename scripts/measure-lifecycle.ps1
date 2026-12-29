@@ -81,6 +81,10 @@ try {
         throw 'Use Windows x64 PowerShell STA'
     }
     [void][IO.Directory]::CreateDirectory($folder)
+    $frequency = [Diagnostics.Stopwatch]::Frequency
+    if ($frequency -le 0) {
+        throw 'Invalid Stopwatch frequency'
+    }
     $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
     Write-Host "P04.07 os=$([Environment]::OSVersion.Version) pwsh=$($PSVersionTable.PSVersion) clr=$([Environment]::Version) cpu=$($cpu.Name) logical=$([Environment]::ProcessorCount) hz=$frequency"
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../target/release/keyink_tsf.dll') -Destination $root
