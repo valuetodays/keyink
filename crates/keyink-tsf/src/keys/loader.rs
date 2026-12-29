@@ -128,7 +128,25 @@ fn discover(module: Handle) -> Option<Arc<Data>> {
     let dir = path.parent()?;
     // Never search the host executable's directory, PATH or working directory.
     fixed(dir)?;
-    read(&dir.join("keyink.snapshot")).or_else(|| read(&dir.join("keyink-base.snapshot")))
+    let base = read(&dir.join("keyink.snapshot"))
+        .or_else(|| read(&dir.join("keyink-base.snapshot")))?;
+    match personal() {
+        Some(revision) => Some(Data::personalize(base, revision.data())),
+        None => Some(base),
+    }
+}
+
+fn personal() -> Option<keyink_dict::compiler::personal::storage::Revision> {
+    use keyink_dict::compiler::personal::storage::Revision;
+    let settings = keyink_windows::settings::user_path().ok()?;
+    let root = settings.parent()?;
+    fixed(root)?;
+    let meta = root.symlink_metadata().ok()?;
+    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        return None;
+    }
+    let bytes = bounded(&root.join("personal.v1"), 8 * 1024 * 1024)?;
+    Revision::parse(&bytes).ok()
 }
 
 fn fixed(dir: &Path) -> Option<()> {
@@ -147,22 +165,26 @@ fn fixed(dir: &Path) -> Option<()> {
     Some(())
 }
 
-fn read(path: &Path) -> Option<Arc<Data>> {
-    const LIMIT: u64 = 8 * 1024 * 1024 + 32;
+fn bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let file = File::options()
         .read(true)
         .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() > LIMIT {
+    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() > limit {
         return None;
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 != meta.len() || bytes.len() <= 32 {
         return None;
     }
+    Some(bytes)
+}
+
+fn read(path: &Path) -> Option<Arc<Data>> {
+    let bytes = bounded(path, 8 * 1024 * 1024 + 32)?;
     let (digest, body) = bytes.split_at(32);
     if &Sha256::digest(body)[..] != digest || !body.ends_with(b"\n") {
         return None;
