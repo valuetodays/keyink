@@ -1,0 +1,239 @@
+//! Blocking management operations in a trusted private local directory.
+use super::{Base, Compiled, Edit, Layer, Personal, ordinary};
+use crate::{DATA_LIMIT, ROW_LIMIT, clean, read_file};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Io,
+    Busy,
+    Conflict,
+    Compile,
+}
+
+impl From<std::io::Error> for Error {
+    fn from(_: std::io::Error) -> Self {
+        Self::Io
+    }
+}
+
+#[derive(Default)]
+pub struct Revision {
+    number: u64,
+    data: Personal,
+}
+
+impl Revision {
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    pub fn data(&self) -> &Personal {
+        &self.data
+    }
+
+    pub fn export(&self) -> Result<Vec<u8>, Error> {
+        let mut body = format!("keyink-personal-v1\t{}\n", self.number);
+        let mut count = 0;
+        for (code, page) in &self.data.pages {
+            let added = page.added.iter().map(|s| ('A', s));
+            let pinned = page.pins.iter().map(|s| ('P', s));
+            let hidden = page.hidden.iter().map(|s| ('H', s));
+            for (tag, text) in added.chain(pinned).chain(hidden) {
+                body.push_str(&format!("{tag}\t{code}\t{text}\n"));
+                count += 1;
+                if count > ROW_LIMIT || body.len() + 65 > DATA_LIMIT {
+                    return Err(Error::Invalid);
+                }
+            }
+        }
+        let hash = Sha256::digest(body.as_bytes());
+        Ok(format!("{hash:x}\n{body}").into_bytes())
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() > DATA_LIMIT {
+            return Err(Error::Invalid);
+        }
+        let document = std::str::from_utf8(bytes).map_err(|_| Error::Invalid)?;
+        let (hash, body) = document.split_once('\n').ok_or(Error::Invalid)?;
+        if hash != format!("{:x}", Sha256::digest(body.as_bytes())) {
+            return Err(Error::Invalid);
+        }
+        let mut lines = body.lines();
+        let number = lines
+            .next()
+            .and_then(|s| s.strip_prefix("keyink-personal-v1\t"))
+            .and_then(|s| s.parse::<u64>().ok())
+            .ok_or(Error::Invalid)?;
+        let mut data = Personal::default();
+        let mut seen = BTreeSet::new();
+        for line in lines {
+            if number == 0 || seen.len() >= ROW_LIMIT || !seen.insert(line) {
+                return Err(Error::Invalid);
+            }
+            let (tag, rest) = line.split_once('\t').ok_or(Error::Invalid)?;
+            let (code, text) = rest.split_once('\t').ok_or(Error::Invalid)?;
+            if !ordinary(code) || !clean(text) {
+                return Err(Error::Invalid);
+            }
+            let page = data.pages.entry(code.to_owned()).or_default();
+            match tag {
+                "A" => page.added.push(text.to_owned()),
+                "P" => {
+                    page.pins.insert(text.to_owned());
+                }
+                "H" => {
+                    page.hidden.insert(text.to_owned());
+                }
+                _ => return Err(Error::Invalid),
+            }
+        }
+        let revision = Self { number, data };
+        if revision.export()? != bytes {
+            return Err(Error::Invalid);
+        }
+        Ok(revision)
+    }
+}
+
+struct Guard {
+    _file: File,
+    #[cfg(not(windows))]
+    path: PathBuf,
+}
+
+#[cfg(not(windows))]
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn acquire(path: PathBuf) -> Result<Guard, Error> {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.create(true).truncate(false).share_mode(0);
+    }
+    #[cfg(not(windows))]
+    options.create_new(true);
+    for _ in 0..100 {
+        match options.open(&path) {
+            Ok(file) => {
+                return Ok(Guard {
+                    _file: file,
+                    #[cfg(not(windows))]
+                    path,
+                });
+            }
+            #[cfg(windows)]
+            Err(e) if e.raw_os_error() == Some(32) => {}
+            #[cfg(not(windows))]
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Err(Error::Busy)
+}
+
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+        }
+    }
+
+    pub fn read(&self) -> Result<Revision, Error> {
+        let path = self.root.join("personal.v1");
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Revision::default()),
+            Err(e) => Err(e.into()),
+            Ok(_) => {
+                let bytes = read_file(&path, DATA_LIMIT).map_err(|_| Error::Io)?;
+                Revision::parse(&bytes)
+            }
+        }
+    }
+
+    pub fn edit(&self, code: &str, text: &str, op: Edit) -> Result<u64, Error> {
+        self.update(|revision| {
+            let result = revision.data.edit(code, text, op);
+            result.map_err(|_| Error::Invalid)
+        })
+    }
+
+    pub fn restore(&self, expected: u64, bytes: &[u8]) -> Result<u64, Error> {
+        let backup = Revision::parse(bytes)?;
+        self.update(|revision| {
+            if revision.number != expected {
+                return Err(Error::Conflict);
+            }
+            revision.data = backup.data;
+            Ok(true)
+        })
+    }
+
+    fn update(
+        &self,
+        change: impl FnOnce(&mut Revision) -> Result<bool, Error>,
+    ) -> Result<u64, Error> {
+        fs::create_dir_all(&self.root)?;
+        let _guard = acquire(self.root.join("writer.lock"))?;
+        let mut revision = self.read()?;
+        if !change(&mut revision)? {
+            return Ok(revision.number);
+        }
+        revision.number = revision.number.checked_add(1).ok_or(Error::Invalid)?;
+        let bytes = revision.export()?;
+        let stage = self.root.join(format!("stage-{}", std::process::id()));
+        let mut file = File::create_new(&stage)?;
+        let result = (|| {
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&stage, self.root.join("personal.v1"))?;
+            Ok(revision.number)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(stage);
+        }
+        result
+    }
+
+    /// Return the version together with the snapshot so the caller advances
+    /// its cursor only after successful publication to its session.
+    pub fn refresh(
+        &self,
+        current: u64,
+        base: &Arc<Base>,
+        layers: &[Layer<'_>],
+    ) -> Result<Option<(u64, Arc<Compiled>)>, Error> {
+        let next = self.read()?;
+        if next.number < current {
+            return Err(Error::Conflict);
+        }
+        if next.number == current {
+            return Ok(None);
+        }
+        let compiled = next.data.compile(base, layers).map_err(|_| Error::Compile)?;
+        Ok(Some((next.number, Arc::new(compiled))))
+    }
+}
+
+#[cfg(test)]
+mod tests;
