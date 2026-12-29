@@ -82,7 +82,10 @@ impl Manager {
     }
 
     fn backup(&self, path: &Path) -> Result<()> {
-        if !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("backup")) {
+        if !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("backup"))
+        {
             return Err("请选择 .backup 文件。");
         }
         let current = self.store.read().map_err(|_| READ)?;
@@ -117,10 +120,12 @@ impl Manager {
             index = index.checked_add(1).ok_or(READ)?;
         };
         self.backup(&checkpoint)?;
-        self.store.restore(old, &bytes).map_err(|error| match error {
-            Error::Conflict => "词库已修改，请刷新后重试。",
-            _ => "未能恢复，已保留恢复前备份。",
-        })?;
+        self.store
+            .restore(old, &bytes)
+            .map_err(|error| match error {
+                Error::Conflict => "词库已修改，请刷新后重试。",
+                _ => "未能恢复，已保留恢复前备份。",
+            })?;
         self.revision = self.store.read().map_err(|_| READ)?;
         self.dialog.text(CODE, "");
         self.dialog.text(WORD, "");
@@ -135,7 +140,8 @@ impl Manager {
         if self.base.is_none() {
             return Err("无法解析码表，请选择 Rime 五笔 86 原表。");
         }
-        self.dialog.text(STATUS, "已载入码表。输入词条后点击自动取码。");
+        self.dialog
+            .text(STATUS, "已载入码表。输入词条后点击自动取码。");
         Ok(())
     }
 
@@ -160,7 +166,8 @@ impl Manager {
                     }
                     self.visible.push((code, word.clone()));
                 }
-                self.dialog.text(STATUS, "请选择编码，或点击刷新返回规则列表。");
+                self.dialog
+                    .text(STATUS, "请选择编码，或点击刷新返回规则列表。");
             }
             Choice::TooMany => return Err("编码组合超过 64 种，请手工输入。"),
             _ => return Err("缺少取码信息，请手工输入编码。"),
