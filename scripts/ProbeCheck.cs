@@ -1501,10 +1501,23 @@ public static class ProbeCheck {
             Pause("survivor");
             VerifyReload(1, 7);
         }
+        bool memory = reload && Environment.GetEnvironmentVariable("KEYINK_HOST_MEMORY") == "1";
+        if (memory) {
+            Pause("settingsRead");
+        }
         Replay(managers[0], null, false, null, "急转", null);
+        if (memory) {
+            Pause("replayed");
+        }
         Close(0);
         Check(unload() == 0, "host cleanup");
+        if (memory) {
+            Pause("closed");
+        }
         NativeLibrary.Free(module);
+        if (memory) {
+            Pause("unloaded");
+        }
         if (replace == null) {
             Console.WriteLine("done");
         }
