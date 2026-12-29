@@ -34,7 +34,32 @@ pub struct Personal {
     pages: BTreeMap<String, Page>,
 }
 
+impl Page {
+    fn apply(&self, group: &mut Group) {
+        for text in &self.added {
+            group.add(text, "@user");
+        }
+        group.items.retain(|text| !self.hidden.contains(text));
+        group.sources.retain(|text, _| !self.hidden.contains(text));
+        group.items.sort_by_key(|text| !self.pins.contains(text));
+    }
+}
+
 impl Personal {
+    /// Materialize only modified codes on a background loader.
+    pub fn overlay(&self, snapshot: &impl Snapshot) -> BTreeMap<String, Vec<String>> {
+        let mut pages = BTreeMap::new();
+        for (code, page) in &self.pages {
+            let mut group = Group::default();
+            for text in snapshot.lookup(code) {
+                group.add(text, "@snapshot");
+            }
+            page.apply(&mut group);
+            pages.insert(code.clone(), group.items);
+        }
+        pages
+    }
+
     /// Returns false for a valid edit that changes nothing.
     pub fn edit(&mut self, code: &str, text: &str, edit: Edit) -> Result<bool, Invalid> {
         if !ordinary(code) {
@@ -78,12 +103,7 @@ impl Personal {
                 }
                 group
             });
-            for text in &page.added {
-                group.add(text, "@user");
-            }
-            group.items.retain(|text| !page.hidden.contains(text));
-            group.sources.retain(|text, _| !page.hidden.contains(text));
-            group.items.sort_by_key(|text| !page.pins.contains(text));
+            page.apply(&mut group);
             // An empty group masks a base page whose last candidate was hidden.
             result.groups.insert(code.clone(), group);
         }
