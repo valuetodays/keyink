@@ -63,10 +63,12 @@ fn sample(store: &Store, version: u64, op: Edit) -> (Revision, Vec<u128>) {
     (result.unwrap(), times)
 }
 
-fn report(label: &str, rows: usize, mut samples: Vec<Vec<u128>>) {
+pub(super) fn report(label: &str, rows: usize, stages: &str, mut samples: Vec<Vec<u128>>) {
     assert_eq!(samples.len(), 20);
-    samples.sort_by_key(|sample| sample[11]);
-    let stages = format!("{STAGES} total");
+    let count = stages.split_whitespace().count();
+    assert!(samples.iter().all(|sample| sample.len() == count + 1));
+    samples.sort_by_key(|sample| sample[count]);
+    let stages = format!("{stages} total");
     for (i, stage) in stages.split_whitespace().enumerate() {
         let mut values: Vec<_> = samples.iter().map(|sample| sample[i]).collect();
         values.sort_unstable();
@@ -124,8 +126,9 @@ fn replay(rows: usize) {
     assert_eq!(reopened.number(), 45);
     assert_eq!(reopened.data().rules().count(), rows);
     fs::remove_dir_all(root).unwrap();
-    report("P05.12", rows, samples);
-    report("P05.12B", rows, control);
+    report("P05.12", rows, STAGES, samples);
+    report("P05.12B", rows, STAGES, control);
+    parse_trial::replay(rows, &reopened);
 }
 
 #[test]
