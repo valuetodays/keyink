@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$Dll,
     [ValidateRange(1, 10)][int]$Rounds = 3,
     [ValidateRange(1, 4)][int]$Workers = 4,
-    [switch]$CheckReload
+    [switch]$CheckReload,
+    [ValidateSet(0, 2, 1000, 10000, 100000)][int]$MemoryRows = 0
 )
 $ErrorActionPreference = 'Stop'
 $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -11,6 +12,16 @@ $path = (Resolve-Path -LiteralPath $Dll).Path
 Write-Host "HOSTS start=$([DateTimeOffset]::UtcNow.ToString('o')) rounds=$Rounds workers=$Workers"
 $isolated = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $folder = Join-Path $isolated 'KeyInk'
+$label = 'P05.10C'
+$complete = $false
+if ($MemoryRows) {
+    if (-not $CheckReload -or $Workers -ne 2 -or $Rounds -ne 1) {
+        throw 'Memory trial requires one reload round and two workers'
+    }
+    . (Join-Path $PSScriptRoot 'host-memory.ps1')
+    $label = 'P05.12F-scale'
+    Write-Host "P05.12F start=$([DateTimeOffset]::UtcNow.ToString('o')) rows=$MemoryRows expected_s=15-60"
+}
 function Publish-Preferences([bool]$automatic) {
     $staged = Join-Path $folder 'staged.json'
     $json = @{ 'settings.version' = 2; 'input.autoCommitUnique' = $automatic } | ConvertTo-Json -Compress
@@ -34,13 +45,17 @@ function Measure-PersonalScale([int]$generation) {
     $ok = $false
     $published = 0
     $retries = @{ 5 = 0; 32 = 0; 33 = 0 }
-    Write-Host "P05.10C start=$([DateTimeOffset]::UtcNow.ToString('o')) hz=$hz expected_s=10-60"
+    Write-Host "$label start=$([DateTimeOffset]::UtcNow.ToString('o')) hz=$hz expected_s=10-60"
     try {
         $stage = Join-Path $isolated 'next.v1'
         $live = Join-Path $folder 'personal.v1'
-        foreach ($rows in 1000, 10000, 100000) {
+        $sizes = @(1000, 10000, 100000)
+        if ($MemoryRows) {
+            $sizes = @($MemoryRows, $MemoryRows, $MemoryRows)
+        }
+        foreach ($rows in $sizes) {
             $builder = [Text.StringBuilder]::new()
-            for ($i = 0; $i -lt $rows / 10; $i++) {
+            for ($i = 0; $i -lt [Math]::Floor($rows / 10); $i++) {
                 $key = 'a' + [char][int](97 + [Math]::Floor($i / 625)) + [char][int](97 + [Math]::Floor($i / 25) % 25) + [char](97 + $i % 25)
                 for ($j = 0; $j -lt 8; $j++) {
                     [void]$builder.Append("A`t$key`t样例$j`n")
@@ -62,6 +77,9 @@ function Measure-PersonalScale([int]$generation) {
                 $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
                 [IO.File]::WriteAllText($stage, $hash.ToLowerInvariant() + "`n" + $body)
                 $start = [Diagnostics.Stopwatch]::GetTimestamp()
+                if ($MemoryRows) {
+                    Update-HostPeak
+                }
                 for ($attempt = 0; $attempt -le 5; $attempt++) {
                     try {
                         [IO.File]::Move($stage, $live, $true)
@@ -80,8 +98,17 @@ function Measure-PersonalScale([int]$generation) {
                     $proc.StandardInput.WriteLine('sample')
                 }
                 $latest = $start
+                $index = 0
+                if ($MemoryRows) {
+                    $pending = Wait-HostSamples
+                }
                 foreach ($proc in $children) {
-                    $task = $proc.StandardOutput.ReadLineAsync()
+                    if ($MemoryRows) {
+                        $task = $pending[$index]
+                        $index++
+                    } else {
+                        $task = $proc.StandardOutput.ReadLineAsync()
+                    }
                     if (-not $task.Wait(30000) -or $task.Result -notmatch '^[0-9]+$') {
                         throw "Missing personal timestamp rows=$rows step=$step"
                     }
@@ -91,6 +118,9 @@ function Measure-PersonalScale([int]$generation) {
                     }
                     $latest = [Math]::Max($latest, $end)
                 }
+                if ($MemoryRows) {
+                    Complete-HostUpdate
+                }
                 if ($step -ge 2) {
                     $samples.Add([long](($latest - $start) * 1000000.0 / $hz))
                 }
@@ -99,7 +129,7 @@ function Measure-PersonalScale([int]$generation) {
                 throw 'Incomplete personal samples'
             }
             $samples.Sort()
-            Write-Host "P05.10C rows=$rows hosts=$Workers n=20 us_p50=$($samples[9]) p95=$($samples[18]) max=$($samples[19])"
+            Write-Host "$label rows=$rows hosts=$Workers n=20 us_p50=$($samples[9]) p95=$($samples[18]) max=$($samples[19])"
         }
         if ($published -ne 66) {
             throw 'Incomplete replacement count'
@@ -107,8 +137,8 @@ function Measure-PersonalScale([int]$generation) {
         $ok = $true
     } finally {
         $timer.Stop()
-        Write-Host "P05.10C published=$published access=$($retries[5]) share=$($retries[32]) lock=$($retries[33])"
-        Write-Host "P05.10C end=$([DateTimeOffset]::UtcNow.ToString('o')) elapsed_ms=$($timer.ElapsedMilliseconds) success=$ok"
+        Write-Host "$label published=$published access=$($retries[5]) share=$($retries[32]) lock=$($retries[33])"
+        Write-Host "$label end=$([DateTimeOffset]::UtcNow.ToString('o')) elapsed_ms=$($timer.ElapsedMilliseconds) success=$ok"
     }
 }
 function Start-TrialHost {
@@ -119,6 +149,10 @@ function Start-TrialHost {
     $info.RedirectStandardOutput = $true
     $info.Environment['KEYINK_TRIAL_DLL'] = $path
     $info.Environment['KEYINK_TRIAL_RELOAD'] = '0'
+    $info.Environment['KEYINK_HOST_MEMORY'] = '0'
+    if ($MemoryRows) {
+        $info.Environment['KEYINK_HOST_MEMORY'] = '1'
+    }
     if ($CheckReload) {
         $info.Environment['LOCALAPPDATA'] = $isolated
         $info.Environment['KEYINK_TRIAL_RELOAD'] = '1'
@@ -143,6 +177,9 @@ try {
         [void][IO.Directory]::CreateDirectory($folder)
         $phases = @('before','one','four','manual','personal','reset','scale','survivor','done')
     }
+    if ($MemoryRows) {
+        $phases = @('before','one','four','manual','personal','reset','scale','survivor','unloaded','done')
+    }
     $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
     $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
     Write-Host "HOSTS cpu=$($cpu.Name) logical=$([Environment]::ProcessorCount) ram_mib=$([math]::Round($ram / 1MB))"
@@ -164,6 +201,22 @@ try {
                 }
                 if ($phase -eq 'done') {
                     break
+                }
+                if ($MemoryRows) {
+                    switch ($phase) {
+                        'scale' {
+                            Read-HostPoint 'base'
+                        }
+                        'survivor' {
+                            Start-Sleep -Seconds 5
+                            Read-HostPoint 'loadedIdle'
+                        }
+                        'unloaded' {
+                            Read-HostPoint 'unloaded'
+                            Start-Sleep -Seconds 5
+                            Read-HostPoint 'idle'
+                        }
+                    }
                 }
                 if ($phase -eq 'scale') {
                     foreach ($proc in $children) {
@@ -212,10 +265,17 @@ try {
             }
         }
     }
+    if ($MemoryRows -and ($memory.points -ne 9 -or $memory.updates -ne 66)) {
+        throw 'Incomplete host memory matrix'
+    }
+    $complete = $true
 } finally {
     if ($CheckReload -and (Test-Path -LiteralPath $isolated)) {
         Remove-Item -LiteralPath $isolated -Force -Recurse
     }
     $watch.Stop()
+    if ($MemoryRows) {
+        Write-Host "P05.12F end=$([DateTimeOffset]::UtcNow.ToString('o')) rows=$MemoryRows points=$($memory.points) updates=$($memory.updates) elapsed_ms=$($watch.ElapsedMilliseconds) success=$complete"
+    }
     Write-Host "HOSTS end=$([DateTimeOffset]::UtcNow.ToString('o')) elapsed_ms=$($watch.ElapsedMilliseconds)"
 }
