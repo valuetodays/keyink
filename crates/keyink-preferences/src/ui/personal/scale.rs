@@ -57,9 +57,11 @@ fn replay(rows: usize) {
     ui.dialog.text(CODE, "aaaa");
     ui.dialog.text(WORD, "样例0");
     let mut total = Vec::new();
+    let mut control = Vec::new();
     let mut write = Vec::new();
     let mut refresh = Vec::new();
-    for step in 0..22 {
+    for step in 0..44 {
+        ui.reopen = matches!(step % 4, 0 | 3);
         let show = step % 2 == 0;
         let offset = match show {
             true => 5,
@@ -73,7 +75,13 @@ fn replay(rows: usize) {
         let mut first = ui.revision.data().rules().take(10);
         let hidden = first.any(|(c, _, op)| c == "aaaa" && matches!(op, Edit::Hide));
         assert_ne!(hidden, show);
-        if step >= 2 {
+        let disk = fs::read(root.join("personal.v1")).unwrap();
+        assert!(ui.revision.export().unwrap() == disk);
+        if step >= 4 {
+            if ui.reopen {
+                control.push(duration);
+                continue;
+            }
             total.push(duration);
             write.push(ui.timing.0);
             refresh.push(ui.timing.1);
@@ -85,6 +93,7 @@ fn replay(rows: usize) {
     assert_eq!(reopened.data().rules().count(), rows);
     assert!(reopened.export().unwrap() == active);
     fs::remove_dir_all(root).unwrap();
+    report(rows, "reopen", control);
     report(rows, "total", total);
     report(rows, "write", write);
     report(rows, "refresh", refresh);
