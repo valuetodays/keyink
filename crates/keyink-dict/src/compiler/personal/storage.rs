@@ -44,6 +44,26 @@ fn append_rule(body: &mut String, tag: char, code: &str, text: &str) {
     body.push('\n');
 }
 
+fn insert_rule(data: &mut Personal, line: &str) -> Result<(), Error> {
+    let (tag, rest) = line.split_once('\t').ok_or(Error::Invalid)?;
+    let (code, text) = rest.split_once('\t').ok_or(Error::Invalid)?;
+    if !ordinary(code) || !clean(text) {
+        return Err(Error::Invalid);
+    }
+    let page = data.pages.entry(code.to_owned()).or_default();
+    match tag {
+        "A" => page.added.push(text.to_owned()),
+        "P" => {
+            page.pins.insert(text.to_owned());
+        }
+        "H" => {
+            page.hidden.insert(text.to_owned());
+        }
+        _ => return Err(Error::Invalid),
+    }
+    Ok(())
+}
+
 impl Revision {
     pub fn from_file(path: &Path) -> Result<Self, Error> {
         let bytes = read_file(path, DATA_LIMIT).map_err(|_| Error::Io)?;
@@ -87,9 +107,13 @@ impl Revision {
         }
         let document = std::str::from_utf8(bytes).map_err(|_| Error::Invalid)?;
         let (hash, body) = document.split_once('\n').ok_or(Error::Invalid)?;
+        #[cfg(test)]
+        parse_trial::mark("header");
         if hash != format!("{:x}", Sha256::digest(body.as_bytes())) {
             return Err(Error::Invalid);
         }
+        #[cfg(test)]
+        parse_trial::mark("digest");
         let mut lines = body.lines();
         let number = lines
             .next()
@@ -102,27 +126,16 @@ impl Revision {
             if number == 0 || seen.len() >= ROW_LIMIT || !seen.insert(line) {
                 return Err(Error::Invalid);
             }
-            let (tag, rest) = line.split_once('\t').ok_or(Error::Invalid)?;
-            let (code, text) = rest.split_once('\t').ok_or(Error::Invalid)?;
-            if !ordinary(code) || !clean(text) {
-                return Err(Error::Invalid);
-            }
-            let page = data.pages.entry(code.to_owned()).or_default();
-            match tag {
-                "A" => page.added.push(text.to_owned()),
-                "P" => {
-                    page.pins.insert(text.to_owned());
-                }
-                "H" => {
-                    page.hidden.insert(text.to_owned());
-                }
-                _ => return Err(Error::Invalid),
-            }
+            insert_rule(&mut data, line)?;
         }
+        #[cfg(test)]
+        parse_trial::mark("rows");
         let revision = Self { number, data };
         if revision.export()? != bytes {
             return Err(Error::Invalid);
         }
+        #[cfg(test)]
+        parse_trial::mark("canonical");
         Ok(revision)
     }
 }
@@ -439,6 +452,8 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod parse_trial;
 #[cfg(test)]
 mod profile;
 #[cfg(test)]
