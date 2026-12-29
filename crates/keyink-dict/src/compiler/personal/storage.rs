@@ -235,7 +235,20 @@ impl Store {
         text: &str,
         op: Edit,
     ) -> Result<u64, Error> {
-        self.update(|revision| {
+        self.edit_revision(expected, code, text, op)
+            .map(|revision| revision.number)
+    }
+
+    /// Return exactly the revision observed or published under the writer lock.
+    /// A later writer may already have advanced the file when this returns.
+    pub fn edit_revision(
+        &self,
+        expected: Option<u64>,
+        code: &str,
+        text: &str,
+        op: Edit,
+    ) -> Result<Revision, Error> {
+        self.update_revision(|revision| {
             if expected.is_some_and(|n| n != revision.number) {
                 return Err(Error::Conflict);
             }
@@ -289,7 +302,7 @@ impl Store {
         }
         transform(&mut revision.data)?;
         validate(&revision.data)?;
-        let (number, after) = self.publish(revision)?;
+        let (number, after) = self.publish(&mut revision)?;
         Ok(Rollback {
             number,
             before: fingerprint(&before),
@@ -335,16 +348,23 @@ impl Store {
         &self,
         change: impl FnOnce(&mut Revision) -> Result<bool, Error>,
     ) -> Result<u64, Error> {
+        self.update_revision(change).map(|revision| revision.number)
+    }
+
+    fn update_revision(
+        &self,
+        change: impl FnOnce(&mut Revision) -> Result<bool, Error>,
+    ) -> Result<Revision, Error> {
         fs::create_dir_all(&self.root)?;
         let _guard = acquire(self.root.join("writer.lock"))?;
         let mut revision = self.read()?;
-        if !change(&mut revision)? {
-            return Ok(revision.number);
+        if change(&mut revision)? {
+            self.publish(&mut revision)?;
         }
-        self.publish(revision).map(|(number, _)| number)
+        Ok(revision)
     }
 
-    fn publish(&self, mut revision: Revision) -> Result<(u64, [u8; 32]), Error> {
+    fn publish(&self, revision: &mut Revision) -> Result<(u64, [u8; 32]), Error> {
         revision.number = revision.number.checked_add(1).ok_or(Error::Invalid)?;
         let bytes = revision.export()?;
         let stage = self.root.join(format!("stage-{}", std::process::id()));
