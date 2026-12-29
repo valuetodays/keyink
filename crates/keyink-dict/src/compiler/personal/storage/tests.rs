@@ -360,7 +360,11 @@ fn held_target_preserves_previous_revision() {
     let path = temp.0.join("personal.v1");
     store.edit("q", "甲", Add).unwrap();
     let before = fs::read(&path).unwrap();
-    let held = File::options().read(true).share_mode(1).open(&path).unwrap();
+    let held = File::options()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
     assert_eq!(store.edit("q", "乙", Add), Err(Error::Io));
     drop(held);
     let stage = temp.0.join(format!("stage-{}", std::process::id()));
