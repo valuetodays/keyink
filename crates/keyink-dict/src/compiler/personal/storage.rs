@@ -177,6 +177,28 @@ impl Store {
         })
     }
 
+    /// Use a separate private directory per backup. Never overwrite a file.
+    pub fn backup(&self, directory: &Path) -> Result<u64, Error> {
+        let revision = self.read()?;
+        let bytes = revision.export()?;
+        fs::create_dir_all(directory)?;
+        let path = directory.join("personal.backup");
+        let mut file = File::create_new(&path)?;
+        let result = file.write_all(&bytes).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = result {
+            let _ = fs::remove_file(path);
+            return Err(error.into());
+        }
+        Ok(revision.number)
+    }
+
+    pub fn restore_backup(&self, expected: u64, directory: &Path) -> Result<u64, Error> {
+        let path = directory.join("personal.backup");
+        let bytes = read_file(&path, DATA_LIMIT).map_err(|_| Error::Io)?;
+        self.restore(expected, &bytes)
+    }
+
     pub fn restore(&self, expected: u64, bytes: &[u8]) -> Result<u64, Error> {
         let backup = Revision::parse(bytes)?;
         self.update(|revision| {
