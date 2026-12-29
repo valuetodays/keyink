@@ -152,3 +152,6 @@ fn reject_invalid_rows_even_with_valid_checksum() {
         assert!(matches!(parsed, Err(Error::Invalid)));
     }
 }
+
+#[cfg(any(windows, target_os = "linux"))]
+mod memory;
