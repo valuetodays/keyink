@@ -1,5 +1,5 @@
 use super::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 fn now() -> u128 {
@@ -29,6 +29,7 @@ fn code(mut i: usize) -> String {
 }
 
 thread_local! {
+    pub(super) static LEGACY: Cell<bool> = const { Cell::new(false) };
     static TRACE: RefCell<Option<Vec<(&'static str, Instant)>>> = const { RefCell::new(None) };
 }
 
@@ -62,7 +63,7 @@ fn sample(store: &Store, version: u64, op: Edit) -> (Revision, Vec<u128>) {
     (result.unwrap(), times)
 }
 
-fn report(rows: usize, mut samples: Vec<Vec<u128>>) {
+fn report(label: &str, rows: usize, mut samples: Vec<Vec<u128>>) {
     assert_eq!(samples.len(), 20);
     samples.sort_by_key(|sample| sample[11]);
     let stages = format!("{STAGES} total");
@@ -71,7 +72,7 @@ fn report(rows: usize, mut samples: Vec<Vec<u128>>) {
         values.sort_unstable();
         let (p50, p95, max) = (values[9], values[18], values[19]);
         let (slow, worst) = (samples[18][i], samples[19][i]);
-        let prefix = format!("P05.12 rows={rows} stage={stage} n=20 ns_p50={p50}");
+        let prefix = format!("{label} rows={rows} stage={stage} n=20 ns_p50={p50}");
         println!("{prefix} p95={p95} max={max} at19={slow} at20={worst}");
     }
 }
@@ -95,7 +96,10 @@ fn replay(rows: usize) {
     let initial = store.upgrade(0, &root.join("seed"), seed, |_| Ok(()));
     assert_eq!(initial.unwrap().number(), 1);
     let mut samples = Vec::new();
-    for step in 0..22 {
+    let mut control = Vec::new();
+    for step in 0..44 {
+        let legacy = matches!(step % 4, 0 | 3);
+        LEGACY.set(legacy);
         let op = match step % 2 {
             0 => Edit::Show,
             _ => Edit::Hide,
@@ -106,15 +110,22 @@ fn replay(rows: usize) {
         assert_eq!(revision.data().rules().count(), expected);
         let disk = fs::read(root.join("personal.v1")).unwrap();
         assert!(revision.export().unwrap() == disk);
-        if step >= 2 {
-            samples.push(times);
+        LEGACY.set(!legacy);
+        assert!(revision.export().unwrap() == disk);
+        LEGACY.set(false);
+        if step >= 4 {
+            match legacy {
+                true => control.push(times),
+                false => samples.push(times),
+            }
         }
     }
     let reopened = Store::new(&root).read().unwrap();
-    assert_eq!(reopened.number(), 23);
+    assert_eq!(reopened.number(), 45);
     assert_eq!(reopened.data().rules().count(), rows);
     fs::remove_dir_all(root).unwrap();
-    report(rows, samples);
+    report("P05.12", rows, samples);
+    report("P05.12B", rows, control);
 }
 
 #[test]
