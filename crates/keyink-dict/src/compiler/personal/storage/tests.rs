@@ -321,3 +321,50 @@ mod upgrade {
         assert_eq!(view.lookup("q"), ["甲", "丁", "乙"]);
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn transient_windows_replace_errors_have_a_fixed_budget() {
+    use std::io::Error;
+    let mut errors = [5, 32, 33].into_iter();
+    let mut waits = Vec::new();
+    replace_with_retry(
+        || match errors.next() {
+            Some(code) => Err(Error::from_raw_os_error(code)),
+            None => Ok(()),
+        },
+        |delay| waits.push(delay),
+    )
+    .unwrap();
+    assert_eq!(waits, [2, 4, 8]);
+
+    waits.clear();
+    let denied = || Err(Error::from_raw_os_error(5));
+    let err = replace_with_retry(denied, |delay| waits.push(delay)).unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(5));
+    assert_eq!(waits, [2, 4, 8, 16, 32]);
+    let err = replace_with_retry(
+        || Err(Error::from_raw_os_error(3)),
+        |_| panic!("unexpected retry"),
+    )
+    .unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(3));
+}
+
+#[cfg(windows)]
+#[test]
+fn held_target_preserves_previous_revision() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let temp = Temp::new("held");
+    let store = Store::new(&temp.0);
+    let path = temp.0.join("personal.v1");
+    store.edit("q", "甲", Add).unwrap();
+    let before = fs::read(&path).unwrap();
+    let held = File::options().read(true).share_mode(1).open(&path).unwrap();
+    assert_eq!(store.edit("q", "乙", Add), Err(Error::Io));
+    drop(held);
+    let stage = temp.0.join(format!("stage-{}", std::process::id()));
+    assert!(!stage.exists());
+    assert!(fs::read(&path).unwrap() == before);
+    assert_eq!(store.edit("q", "乙", Add), Ok(2));
+}
