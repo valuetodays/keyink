@@ -50,9 +50,15 @@ impl Personal {
     pub fn rules(&self) -> impl Iterator<Item = (&str, &str, Edit)> {
         self.pages.iter().flat_map(|(code, page)| {
             let code = code.as_str();
-            let added = page.added.iter().map(move |s| (code, s.as_str(), Edit::Add));
+            let added = page
+                .added
+                .iter()
+                .map(move |s| (code, s.as_str(), Edit::Add));
             let pins = page.pins.iter().map(move |s| (code, s.as_str(), Edit::Pin));
-            let hidden = page.hidden.iter().map(move |s| (code, s.as_str(), Edit::Hide));
+            let hidden = page
+                .hidden
+                .iter()
+                .map(move |s| (code, s.as_str(), Edit::Hide));
             added.chain(pins).chain(hidden)
         })
     }
