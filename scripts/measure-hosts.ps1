@@ -17,6 +17,17 @@ function Publish-Preferences([bool]$automatic) {
     [IO.File]::WriteAllText($staged, $json)
     [IO.File]::Move($staged, (Join-Path $folder 'settings.json'), $true)
 }
+function Publish-Personal([int]$number, [bool]$usePersonal) {
+    $body = "keyink-personal-v1`t$number`n"
+    if ($usePersonal) {
+        $body += "A`tqvlf`t墨迹`nH`tqvlf`t急转`n"
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($body)
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+    $stage = Join-Path $folder 'personal.new'
+    [IO.File]::WriteAllText($stage, $hash.ToLowerInvariant() + "`n" + $body)
+    [IO.File]::Move($stage, (Join-Path $folder 'personal.v1'), $true)
+}
 function Start-TrialHost {
     $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
     $info.UseShellExecute = $false
@@ -47,7 +58,7 @@ try {
     $phases = @('before','one','four','done')
     if ($CheckReload) {
         [void][IO.Directory]::CreateDirectory($folder)
-        $phases = @('before','one','four','manual','survivor','done')
+        $phases = @('before','one','four','manual','personal','reset','survivor','done')
     }
     $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
     $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
@@ -71,6 +82,12 @@ try {
                 if ($phase -eq 'done') {
                     break
                 }
+                if ($phase -eq 'personal') {
+                    Publish-Personal ($round * 2) $true
+                }
+                if ($phase -eq 'reset') {
+                    Publish-Personal ($round * 2 + 1) $false
+                }
                 if ($phase -in 'manual','survivor') {
                     Publish-Preferences ($phase -eq 'manual')
                 }
@@ -91,6 +108,7 @@ try {
                 }
             }
             if ($CheckReload) {
+                Write-Host "P05.08C personal hosts=$Workers each=4 survivor-reset OK"
                 Write-Host "P04.05 reload hosts=$Workers each=4 manual/auto/survivor-manual OK"
             }
             Write-Host "HOSTS round=$round readback/survivor/unload OK"
