@@ -452,7 +452,10 @@ impl<'a> Editor<'a> {
 
 fn run() -> Result<()> {
     let path = user_path().map_err(|_| INVALID)?;
-    if std::env::args_os().nth(1).is_some_and(|s| s == "--personal") {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--personal")
+    {
         return personal::run(path.parent().ok_or(INVALID)?);
     }
     let mut editor = Editor::open(&path)?;
