@@ -46,7 +46,13 @@ pub(super) fn build(personal: bool) -> Vec<u32> {
         add(WORD, 0x81, TAB | 0x800080, [114, 199, 324, 18], "");
         for (index, &(label, _)) in personal::ACTIONS.iter().enumerate() {
             let i = index as u16;
-            add(FIRST_EDIT + i, BUTTON, TAB, [12 + i * 72, 226, 66, 21], label);
+            add(
+                FIRST_EDIT + i,
+                BUTTON,
+                TAB,
+                [12 + i * 72, 226, 66, 21],
+                label,
+            );
         }
         let tip = "操作立即保存。撤回自造不会删除基础词或取消置顶、屏蔽。";
         add(HINT, LABEL, 0, [12, 256, 426, 24], tip);
