@@ -130,3 +130,45 @@ Windows debug 和 release 在临时目录中用 QVLF 验证。基础首项急转
 Windows 使用 bash scripts/verify.sh，含 debug 与 release。系统文件对话框点击、字体和桌面观感待实机。性能专项单独验收。
 
 [CI #215](https://github.com/valuetodays/keyink/actions/runs/52457955208) 两平台在 personal.rs 与 template.rs 的 rustfmt 换行校验失败，未进入测试。按差异调整后重跑全部检查。
+
+[PR #74](https://github.com/valuetodays/keyink/pull/74) head a5cc96b206e723a263290f275456369b05635073。[CI #216](https://github.com/valuetodays/keyink/actions/runs/52458055647) 测试 7f459df5bece6ae24ce3084081d5f1412139c07c，[Main #217](https://github.com/valuetodays/keyink/actions/runs/52459306983) 测试 516b4118b3e89327162f25ae0a5b5344fb76d360。Windows 152、Ubuntu 125 次测试通过。两轮隐藏窗口 debug/release 新增备份与取码用例通过，生命周期各 84 样本，248671、258650 ms。
+
+## P05.10A 个人词库规模回放
+
+在 Windows 与 Ubuntu 的 verify.sh 中运行 cargo run --locked --release -p keyink-dict --example personal_trial。只使用独立临时目录和合成规则。输出开始、结束、总耗时与各段微秒数，预计数十秒。禁止输出词条及路径。
+
+每档 1000、10000、100000 条规则。每码八项新增、一项置顶、一项屏蔽。初始代次 1，每轮交替取消和恢复首码屏蔽。两次预热，二十次计时。每轮验证代次、覆盖页数、首项及屏蔽，最后逐码核查顺序和重启状态。十万条时增加一条须被拒绝且文件逐字节不变。失败、跳过或样本不全不得通过。
+
+- edit 含写锁、读取校验、应用修改、完整序列化、同步及替换。
+- read 为独立重新打开、校验和解析。
+- overlay 为基于空基础快照构造个人覆盖页。计时不含随后校验和析构。
+- 三段分别报告最近秩 p50、p95 和最大值。首轮不设性能阈值，不拼接各段分位。小样本、热缓存、合成分布，未测大基础表、跨宿主传播、GUI 绘制、实际输入延迟和长期运行。
+
+[CI #218](https://github.com/valuetodays/keyink/actions/runs/52460640651) 两平台在候选期望数组换行处未通过 rustfmt，无实验数据。按差异调整后重跑。
+
+### 首轮结果
+
+2026-12-29 [PR CI #219](https://github.com/valuetodays/keyink/actions/runs/52460737003)，head 9af254d5e9d1c2542e458a38973b54e5d93b7eee，受测 31f823bdda78e37c84a56ef0de198e9a1109a9cc。Windows Server 2022 06:01:31.152–06:01:38.416 UTC，7264 ms。Ubuntu 24.04 06:00:52.137–06:00:56.526 UTC，4388 ms。Rust 测试分别 152、125 次通过。三档初始文件 15086、150086、1500086 字节。两平台各三档均到代次 23，超限拒绝与原件保护通过。
+
+| 平台 | 规则 | 阶段 | p50 μs | p95 μs | 最大 μs |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Windows | 1000 | edit | 5797 | 14339 | 21344 |
+| Windows | 1000 | read | 825 | 946 | 952 |
+| Windows | 1000 | overlay | 265 | 274 | 286 |
+| Windows | 10000 | edit | 16458 | 19117 | 21895 |
+| Windows | 10000 | read | 8312 | 8632 | 8757 |
+| Windows | 10000 | overlay | 2588 | 2757 | 2996 |
+| Windows | 100000 | edit | 135592 | 142219 | 179252 |
+| Windows | 100000 | read | 95686 | 100231 | 107164 |
+| Windows | 100000 | overlay | 28107 | 28866 | 28998 |
+| Ubuntu | 1000 | edit | 1279 | 1556 | 1601 |
+| Ubuntu | 1000 | read | 545 | 560 | 591 |
+| Ubuntu | 1000 | overlay | 165 | 198 | 205 |
+| Ubuntu | 10000 | edit | 8025 | 8968 | 11015 |
+| Ubuntu | 10000 | read | 5740 | 6040 | 6221 |
+| Ubuntu | 10000 | overlay | 1690 | 1724 | 1777 |
+| Ubuntu | 100000 | edit | 78631 | 82933 | 86488 |
+| Ubuntu | 100000 | read | 65336 | 67068 | 67437 |
+| Ubuntu | 100000 | overlay | 17979 | 18252 | 18329 |
+
+十万条时两平台 edit 和 read 均明显高于一万条。当前管理窗口编辑后再读取并刷新列表，完整交互尚未计时。源代码显示每次写入会读取、校验并序列化全量文件，另有同步和替换。尚未隔离各项贡献，不能据此判定瓶颈或归因于操作系统。下一步独立测量整次管理窗口操作与个人规则跨宿主传播，不把本表数据视为按键时延。
