@@ -130,3 +130,16 @@ Windows debug 和 release 在临时目录中用 QVLF 验证。基础首项急转
 Windows 使用 bash scripts/verify.sh，含 debug 与 release。系统文件对话框点击、字体和桌面观感待实机。性能专项单独验收。
 
 [CI #215](https://github.com/valuetodays/keyink/actions/runs/52457955208) 两平台在 personal.rs 与 template.rs 的 rustfmt 换行校验失败，未进入测试。按差异调整后重跑全部检查。
+
+[PR #74](https://github.com/valuetodays/keyink/pull/74) head a5cc96b206e723a263290f275456369b05635073。[CI #216](https://github.com/valuetodays/keyink/actions/runs/52458055647) 测试 7f459df5bece6ae24ce3084081d5f1412139c07c，[Main #217](https://github.com/valuetodays/keyink/actions/runs/52459306983) 测试 516b4118b3e89327162f25ae0a5b5344fb76d360。Windows 152、Ubuntu 125 次测试通过。两轮隐藏窗口 debug/release 新增备份与取码用例通过，生命周期各 84 样本，248671、258650 ms。
+
+## P05.10A 个人词库规模回放
+
+在 Windows 与 Ubuntu 的 verify.sh 中运行 cargo run --locked --release -p keyink-dict --example personal_trial。只使用独立临时目录和合成规则。输出开始、结束、总耗时与各段微秒数，预计数十秒。禁止输出词条及路径。
+
+每档 1000、10000、100000 条规则。每码八项新增、一项置顶、一项屏蔽。初始代次 1，每轮交替取消和恢复首码屏蔽。两次预热，二十次计时。每轮验证代次、覆盖页数、首项及屏蔽，最后逐码核查顺序和重启状态。十万条时增加一条须被拒绝且文件逐字节不变。失败、跳过或样本不全不得通过。
+
+- edit 含写锁、读取校验、应用修改、完整序列化、同步及替换。
+- read 为独立重新打开、校验和解析。
+- overlay 为基于空基础快照构造个人覆盖页。计时不含随后校验和析构。
+- 三段分别报告最近秩 p50、p95 和最大值。首轮不设性能阈值，不拼接各段分位。小样本、热缓存、合成分布，未测大基础表、跨宿主传播、GUI 绘制、实际输入延迟和长期运行。
