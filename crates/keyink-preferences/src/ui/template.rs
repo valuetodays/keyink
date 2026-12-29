@@ -60,7 +60,13 @@ pub(super) fn build(personal: bool) -> Vec<u32> {
         add(EXPORT, BUTTON, TAB, [12, 305, 68, 22], "备份…");
         add(IMPORT, BUTTON, TAB, [85, 305, 68, 22], "恢复…");
         add(OPEN, BUTTON, TAB, [168, 305, 86, 22], "选择码表…");
-        add(personal::DERIVE, BUTTON, TAB, [259, 305, 70, 22], "自动取码");
+        add(
+            personal::DERIVE,
+            BUTTON,
+            TAB,
+            [259, 305, 70, 22],
+            "自动取码",
+        );
         add(CANCEL, BUTTON, TAB, [376, 305, 62, 22], "关闭");
         return finish(words);
     }
