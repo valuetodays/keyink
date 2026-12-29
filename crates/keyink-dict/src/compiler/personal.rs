@@ -46,6 +46,17 @@ impl Page {
 }
 
 impl Personal {
+    /// Management view. Each active rule appears once, in storage order.
+    pub fn rules(&self) -> impl Iterator<Item = (&str, &str, Edit)> {
+        self.pages.iter().flat_map(|(code, page)| {
+            let code = code.as_str();
+            let added = page.added.iter().map(move |s| (code, s.as_str(), Edit::Add));
+            let pins = page.pins.iter().map(move |s| (code, s.as_str(), Edit::Pin));
+            let hidden = page.hidden.iter().map(move |s| (code, s.as_str(), Edit::Hide));
+            added.chain(pins).chain(hidden)
+        })
+    }
+
     /// Materialize only modified codes on a background loader.
     pub fn overlay(&self, snapshot: &impl Snapshot) -> BTreeMap<String, Vec<String>> {
         let mut pages = BTreeMap::new();
