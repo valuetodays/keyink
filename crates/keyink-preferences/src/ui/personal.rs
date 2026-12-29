@@ -1,6 +1,12 @@
 use super::*;
 use keyink_dict::compiler::personal::Edit;
 use keyink_dict::compiler::personal::storage::{Error, Revision, Store};
+use keyink_dict::compiler::{Base, Choice};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub(super) const DERIVE: u16 = 24;
+const BACKUPS: &str = "个人词库 (*.backup)\0*.backup";
 
 pub(super) const ACTIONS: [(&str, Edit); 6] = [
     ("添加自造", Edit::Add),
@@ -16,6 +22,9 @@ const INVALID_WORD: &str = "请输入 1 至 4 位编码和 1 至 256 个有效�
 
 struct Manager {
     dialog: Dialog,
+    root: PathBuf,
+    base: Option<Arc<Base>>,
+    choosing: bool,
     store: Store,
     revision: Revision,
     visible: Vec<(String, String)>,
@@ -25,6 +34,9 @@ impl Manager {
     fn open(root: &Path) -> Result<Self> {
         let store = Store::new(root);
         let mut manager = Self {
+            root: root.to_owned(),
+            base: None,
+            choosing: false,
             dialog: Dialog::create(true).ok_or(FAILED)?,
             revision: store.read().map_err(|_| READ)?,
             store,
@@ -35,6 +47,7 @@ impl Manager {
     }
 
     fn list(&mut self) -> Result<()> {
+        self.choosing = false;
         self.visible.clear();
         self.dialog.clear_menu();
         let query = self.dialog.raw(SEARCH).ok_or("搜索内容过长。")?;
@@ -68,8 +81,112 @@ impl Manager {
         Ok(())
     }
 
+    fn backup(&self, path: &Path) -> Result<()> {
+        if !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("backup")) {
+            return Err("请选择 .backup 文件。");
+        }
+        let current = self.store.read().map_err(|_| READ)?;
+        if current.number() != self.revision.number() {
+            return Err("词库已修改，请刷新后重试。");
+        }
+        current.save_new(path).map_err(|_| "请指定可写的新文件。")?;
+        self.dialog.text(STATUS, "已备份明文词库，请妥善保管。");
+        Ok(())
+    }
+
+    fn restore(&mut self, path: &Path, confirm: impl FnOnce(&Dialog, &str) -> bool) -> Result<()> {
+        let target = Revision::from_file(path).map_err(|_| "无法读取或校验备份。")?;
+        let old = self.revision.number();
+        let before = self.revision.data().rules().count();
+        let after = target.data().rules().count();
+        let prompt = format!(
+            "用备份中的 {after} 条规则替换当前全部 {before} 条规则？\n\n恢复前将在 KeyInk\\backups 下保存当前明文词库。"
+        );
+        if !confirm(&self.dialog, &prompt) {
+            return Ok(());
+        }
+        let bytes = target.export().map_err(|_| READ)?;
+        let dir = self.root.join("backups");
+        std::fs::create_dir_all(&dir).map_err(|_| "无法创建备份目录。")?;
+        let mut index = 0u32;
+        let checkpoint = loop {
+            let path = dir.join(format!("before-{old}-{index}.backup"));
+            if !path.try_exists().map_err(|_| READ)? {
+                break path;
+            }
+            index = index.checked_add(1).ok_or(READ)?;
+        };
+        self.backup(&checkpoint)?;
+        self.store.restore(old, &bytes).map_err(|error| match error {
+            Error::Conflict => "词库已修改，请刷新后重试。",
+            _ => "未能恢复，已保留恢复前备份。",
+        })?;
+        self.revision = self.store.read().map_err(|_| READ)?;
+        self.dialog.text(CODE, "");
+        self.dialog.text(WORD, "");
+        self.command(CLEAR)?;
+        self.dialog.text(STATUS, "恢复成功，原词库已备份。");
+        Ok(())
+    }
+
+    fn load_table(&mut self, path: &Path) -> Result<()> {
+        self.list()?;
+        self.base = Base::from_rime(path);
+        if self.base.is_none() {
+            return Err("无法解析码表，请选择 Rime 五笔 86 原表。");
+        }
+        self.dialog.text(STATUS, "已载入码表。输入词条后点击自动取码。");
+        Ok(())
+    }
+
+    fn suggest(&mut self) -> Result<()> {
+        let word = self.dialog.raw(WORD).ok_or(INVALID_WORD)?;
+        let base = self.base.as_ref().ok_or("请先选择五笔 86 码表。")?;
+        let choice = base.suggest(&word);
+        self.list()?;
+        match choice {
+            Choice::Derived(code) => {
+                self.dialog.text(CODE, &code);
+                self.dialog.text(STATUS, "已填入编码，请核对后添加。");
+            }
+            Choice::Multiple(options) => {
+                self.dialog.text(CODE, "");
+                self.dialog.clear_menu();
+                self.visible.clear();
+                self.choosing = true;
+                for code in options {
+                    if !self.dialog.add(MENU, &code) {
+                        return Err(FAILED);
+                    }
+                    self.visible.push((code, word.clone()));
+                }
+                self.dialog.text(STATUS, "请选择编码，或点击刷新返回规则列表。");
+            }
+            Choice::TooMany => return Err("编码组合超过 64 种，请手工输入。"),
+            _ => return Err("缺少取码信息，请手工输入编码。"),
+        }
+        Ok(())
+    }
+
     fn command(&mut self, id: u16) -> Result<()> {
         match id {
+            IMPORT | EXPORT => {
+                if let Some(path) = self.dialog.pick(id == EXPORT, BACKUPS, "backup")? {
+                    if id == EXPORT {
+                        return self.backup(&path);
+                    }
+                    return self.restore(&path, Dialog::confirm_restore);
+                }
+                return Ok(());
+            }
+            OPEN => {
+                let pattern = "Rime 五笔 86 (*.dict.yaml)\0*.dict.yaml";
+                if let Some(path) = self.dialog.pick(false, pattern, "yaml")? {
+                    return self.load_table(&path);
+                }
+                return Ok(());
+            }
+            DERIVE => return self.suggest(),
             SEARCH => return self.list(),
             CLEAR => {
                 self.dialog.text(SEARCH, "");
@@ -82,8 +199,15 @@ impl Manager {
             MENU => {
                 let i = self.dialog.selection(MENU, None);
                 if let Some((code, text)) = self.visible.get(i) {
+                    if self.choosing && self.dialog.raw(WORD).as_ref() != Some(text) {
+                        self.list()?;
+                        return Err("词条已变化，请重新取码。");
+                    }
                     self.dialog.text(CODE, code);
                     self.dialog.text(WORD, text);
+                    if self.choosing {
+                        self.list()?;
+                    }
                 }
                 return Ok(());
             }
@@ -135,6 +259,81 @@ pub(super) fn run(root: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn backup_preview_cancel_restore_and_conflict() {
+        let root = std::env::temp_dir().join(format!("keyink-copy-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("test.backup");
+        let bad = root.join("bad.backup");
+        let mut ui = Manager::open(&root).unwrap();
+        ui.dialog.text(CODE, "a");
+        ui.dialog.text(WORD, "甲");
+        ui.command(FIRST_EDIT).unwrap();
+        ui.backup(&path).unwrap();
+        ui.command(FIRST_EDIT + 2).unwrap();
+        assert!(ui.backup(&path).is_err());
+        ui.restore(&path, |_, prompt| {
+            assert!(prompt.contains("1 条") && prompt.contains("2 条"));
+            false
+        })
+        .unwrap();
+        assert!(!root.join("backups").exists());
+        fs::write(&bad, b"invalid").unwrap();
+        assert!(ui.restore(&bad, |_, _| true).is_err());
+        assert_eq!(ui.store.read().unwrap().number(), 2);
+        let other = Store::new(&root);
+        let result = ui.restore(&path, |_, _| {
+            other.edit("b", "乙", Edit::Add).unwrap();
+            true
+        });
+        assert!(result.is_err());
+        assert_eq!(other.read().unwrap().number(), 3);
+        ui.command(RELOAD).unwrap();
+        ui.restore(&path, |_, _| true).unwrap();
+        assert_eq!(ui.visible.len(), 1);
+        assert_eq!(ui.revision.number(), 4);
+        let saved = root.join("backups/before-3-0.backup");
+        let prior = Revision::from_file(&saved).unwrap();
+        assert_eq!(prior.data().rules().count(), 3);
+        drop(ui);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn suggest_without_saving_or_reusing_stale_choices() {
+        let root = std::env::temp_dir().join(format!("keyink-codes-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("local.dict.yaml");
+        let mut ui = Manager::open(&root).unwrap();
+        let header = "---\ncolumns:\n- text\n- code\n- weight\n- stem\n...\n";
+        let body = format!("{header}键\tqvfh\n墨\tlfff\n");
+        fs::write(&path, &body).unwrap();
+        ui.load_table(&path).unwrap();
+        ui.dialog.text(WORD, "键墨");
+        ui.command(DERIVE).unwrap();
+        assert_eq!(ui.dialog.raw(CODE).unwrap(), "qvlf");
+        fs::write(&path, format!("{body}键\taaab\n")).unwrap();
+        ui.load_table(&path).unwrap();
+        ui.command(DERIVE).unwrap();
+        assert_eq!(ui.visible.len(), 2);
+        assert_eq!(ui.dialog.raw(CODE).unwrap(), "");
+        ui.dialog.selection(MENU, Some(0));
+        ui.dialog.text(WORD, "甲乙");
+        assert!(ui.command(MENU).is_err());
+        assert!(ui.command(DERIVE).is_err());
+        ui.dialog.text(WORD, "键墨");
+        ui.command(DERIVE).unwrap();
+        ui.dialog.selection(MENU, Some(1));
+        ui.command(MENU).unwrap();
+        assert_eq!(ui.dialog.raw(CODE).unwrap(), "qvlf");
+        fs::write(&path, b"invalid").unwrap();
+        assert!(ui.load_table(&path).is_err());
+        assert!(ui.command(DERIVE).is_err());
+        assert!(!root.join("personal.v1").exists());
+        drop(ui);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn hidden_editor_round_trip_and_conflict() {
