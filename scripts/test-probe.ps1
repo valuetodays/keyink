@@ -106,6 +106,16 @@ try {
             Write-Output "P04.02 profile=$profile default/custom/invalid/wait OK"
             Write-Output "HOSTS profile=$profile replacement/fallback/unavailable/survivor OK"
             [ProbeCheck]::RunAutomatic($copy, $service, '急转')
+            $personalFile = Join-Path $settingsDir 'personal.v1'
+            $rules = "keyink-personal-v1`t3`nA`tqvlf`t墨迹`nP`tqvlf`t墨迹`n"
+            $ruleBytes = [Text.Encoding]::UTF8.GetBytes($rules)
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($ruleBytes))
+            [IO.File]::WriteAllText($personalFile, $hash.ToLowerInvariant() + "`n" + $rules)
+            [ProbeCheck]::RunAutomatic($copy, $service, '墨迹')
+            [IO.File]::WriteAllText($personalFile, 'truncated')
+            [ProbeCheck]::RunAutomatic($copy, $service, '急转')
+            [IO.File]::Delete($personalFile)
+            Write-Output "P05.08A profile=$profile personalized/fallback OK"
             Write-TestSnapshot $activeFile "keyink-v1`nqvlf`t键墨`t急转`n"
             Assert-TrialCheck 'OK' (Get-FileHash -LiteralPath $copy).Hash
             Assert-TrialCheck 'DLL_INVALID' ('0' * 64)
