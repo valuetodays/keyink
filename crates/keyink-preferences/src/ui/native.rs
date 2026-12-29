@@ -155,6 +155,19 @@ impl Dialog {
         String::from_utf16(&buffer[..n as usize]).ok()
     }
 
+    pub(super) fn confirm_restore(&self, message: &str) -> bool {
+        // SAFETY: live owner and terminated strings for a synchronous call.
+        // MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2. Only IDYES proceeds.
+        unsafe {
+            MessageBoxW(
+                self.0,
+                wide(message).as_ptr(),
+                wide("确认恢复用户词库").as_ptr(),
+                0x134,
+            ) == 6
+        }
+    }
+
     pub(super) fn query(&self) -> String {
         self.value(super::SEARCH)
     }

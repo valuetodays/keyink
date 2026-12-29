@@ -10,6 +10,10 @@ Windows 用户可双击试用目录中的 `keyink-preferences.exe` 打开图形�
 
 在设置中点击“用户词库”，也可运行 `keyink-preferences.exe --personal`。输入 1 至 4 位五笔编码和词条，可添加、撤回自造词，设置或取消置顶、屏蔽。操作立即写入 `%LOCALAPPDATA%\KeyInk\personal.v1`，关闭窗口不会撤销。此文件为明文，请妥善保管。搜索仅列出个人规则，最多显示前 200 条。多个窗口同时编辑时，遇到冲突请刷新后核对再操作。
 
+点击“备份…”另存为新的 `.backup` 明文文件。“恢复…”会整份替换个人规则，默认取消。确认后会先把当前版本保存在 `%LOCALAPPDATA%\KeyInk\backups`，请自行保管或清理。
+
+点击“选择码表…”打开本地 Rime 五笔 86 的 `*.dict.yaml` 原表。输入词组后点击“自动取码”，有多个编码时请在列表中选择，核对后再点击“添加自造”。码表只在本次窗口内使用，未加载码表也可以手工输入编码。
+
 - [产品规划](docs/01-product-plan.md)
 - [技术架构设计](docs/02-architecture.md)
 - [分阶段研发及验收计划](docs/03-development-and-acceptance.md)

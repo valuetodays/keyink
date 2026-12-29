@@ -57,6 +57,16 @@ pub(super) fn build(personal: bool) -> Vec<u32> {
         let tip = "操作立即保存。撤回自造不会删除基础词或取消置顶、屏蔽。";
         add(HINT, LABEL, 0, [12, 256, 426, 24], tip);
         add(STATUS, LABEL, 0, [12, 283, 426, 16], "");
+        add(EXPORT, BUTTON, TAB, [12, 305, 68, 22], "备份…");
+        add(IMPORT, BUTTON, TAB, [85, 305, 68, 22], "恢复…");
+        add(OPEN, BUTTON, TAB, [168, 305, 86, 22], "选择码表…");
+        add(
+            personal::DERIVE,
+            BUTTON,
+            TAB,
+            [259, 305, 70, 22],
+            "自动取码",
+        );
         add(CANCEL, BUTTON, TAB, [376, 305, 62, 22], "关闭");
         return finish(words);
     }

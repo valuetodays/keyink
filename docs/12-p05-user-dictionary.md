@@ -112,3 +112,21 @@ Windows debug 和 release 在临时目录中用 QVLF 验证。基础首项急转
 隐藏窗口回放在临时目录中验证新增、选择、过滤、六项编辑、错误输入、并发冲突和手动刷新。外部先写入时拒绝旧窗口修改，重新读取后由用户重新操作。只读打开不创建词库。覆盖 256 个非 BMP 字符与超长拒绝，禁止截断保存。损坏主文件不直接覆盖。尚未提供图形备份恢复或自动取码，实机 DPI、键盘导航和长列表体验待验。
 
 [CI #212](https://github.com/valuetodays/keyink/actions/runs/52454265567) 两平台在规则迭代、窗口模板和调用链换行处未通过 rustfmt，未进入测试。按实际差异调整后重跑。
+
+[PR #73](https://github.com/valuetodays/keyink/pull/73) head e25b9ff8a321bebefc7ba7ed4a645af798587319。[CI #213](https://github.com/valuetodays/keyink/actions/runs/52454413055) 测试 25d2add97c294863fa5a40fb4de93df61f1a3a6b，[Main #214](https://github.com/valuetodays/keyink/actions/runs/52455472582) 测试 6b45eb1cb7034271f9f47437f1e857b3319e9e9d。两轮 Windows 148、Ubuntu 125 次测试通过，隐藏窗口 debug/release、双宿主及存活者回放通过。生命周期各 84 样本，239160 和 250404 ms。
+
+## P05.09B–C 用户词库窗口工具
+
+备份使用用户指定的新 .backup 文件，明文、创建后同步、禁止覆盖。恢复前按 8 MiB 上限读取并校验一次，展示当前和目标规则数，默认取消。确认后先在词库目录 backups 下保留旧版，再用预览过的内容执行整份恢复。核对当前代次，遇到并发编辑、备份失败或损坏时不覆盖活动数据。自动备份不自动清理。只适用于可正常打开的主文件。
+
+选择本地 Rime 五笔 86 原表，仅在窗口内存中保留解析结果，不下载、不修改、不随程序分发。使用 P02 的列契约、stem 优先级和组合数上限。唯一结果只填写编码框，多码时列表显示可选项，点选后再由用户明确操作。缺码或超限提示手工输入。取码本身不写词库。
+
+| 隐藏窗口合成回放 | 判据 |
+| --- | --- |
+| 备份后再编辑，重复导出、取消、损坏、确认恢复 | 保留原备份。取消或失败不写入，成功恢复后可找回原版本 |
+| 确认期间外部增加规则 | 不丢失外部修改 |
+| 单一、多码、缺码、坏表 | 唯一回填，多码显式选择，错误不写入，不把旧词的建议套用到新词 |
+
+Windows 使用 bash scripts/verify.sh，含 debug 与 release。系统文件对话框点击、字体和桌面观感待实机。性能专项单独验收。
+
+[CI #215](https://github.com/valuetodays/keyink/actions/runs/52457955208) 两平台在 personal.rs 与 template.rs 的 rustfmt 换行校验失败，未进入测试。按差异调整后重跑全部检查。

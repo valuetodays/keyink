@@ -31,6 +31,15 @@ pub struct Revision {
 }
 
 impl Revision {
+    pub fn from_file(path: &Path) -> Result<Self, Error> {
+        let bytes = read_file(path, DATA_LIMIT).map_err(|_| Error::Io)?;
+        Self::parse(&bytes)
+    }
+
+    pub fn save_new(&self, path: &Path) -> Result<(), Error> {
+        Store::write_new(path, &self.export()?)
+    }
+
     pub fn number(&self) -> u64 {
         self.number
     }
@@ -216,8 +225,11 @@ impl Store {
 
     fn save_backup(directory: &Path, bytes: &[u8]) -> Result<(), Error> {
         fs::create_dir_all(directory)?;
-        let path = directory.join("personal.backup");
-        let mut file = File::create_new(&path)?;
+        Self::write_new(&directory.join("personal.backup"), bytes)
+    }
+
+    fn write_new(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+        let mut file = File::create_new(path)?;
         let result = file.write_all(bytes).and_then(|()| file.sync_all());
         drop(file);
         if let Err(error) = result {

@@ -120,6 +120,17 @@ impl Compiled {
 }
 
 impl Base {
+    /// Read a user-selected local Rime table on the management side only.
+    pub fn from_rime(path: &std::path::Path) -> Option<Arc<Self>> {
+        let bytes = crate::read_file(path, crate::DATA_LIMIT).ok()?;
+        let rows = keyink_core::rime::parse(&bytes).ok()?;
+        let base = Self::new(&rows);
+        if base.prefixes.is_empty() {
+            return None;
+        }
+        Some(base)
+    }
+
     /// Use only verified base rows. A stem takes precedence over longer codes.
     pub fn new(rows: &[Row<'_>]) -> Arc<Self> {
         let mut prefixes = BTreeMap::<char, BTreeSet<String>>::new();
@@ -151,7 +162,14 @@ impl Base {
         if let Some(code) = &entry.code {
             return Choice::Explicit(code.clone());
         }
-        let chars: Vec<_> = entry.text.chars().collect();
+        self.suggest(&entry.text)
+    }
+
+    pub fn suggest(&self, text: &str) -> Choice {
+        if !crate::clean(text) {
+            return Choice::Missing;
+        }
+        let chars: Vec<_> = text.chars().collect();
         let parts: &[(usize, usize)] = match chars.len() {
             0 | 1 => return Choice::Missing,
             2 => &[(0, 2), (1, 2)],
