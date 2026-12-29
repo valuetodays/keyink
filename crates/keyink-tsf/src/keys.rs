@@ -5,6 +5,7 @@ mod keyboard;
 mod loader;
 
 use super::*;
+use keyink_windows::settings::Settings;
 use std::sync::atomic::{AtomicBool, AtomicPtr};
 
 pub(super) const SINK: Guid = Guid(0xaa80_e7f5, 0x2021, 0x11d2, TSF_SUFFIX);
@@ -113,7 +114,7 @@ impl Keys {
         }
     }
 
-    fn preferences(&self) -> Option<keyink_windows::settings::Settings> {
+    fn preferences(&self) -> Option<(Settings, std::sync::Arc<engine::Data>)> {
         if self.bound.get() {
             return None;
         }
