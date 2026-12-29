@@ -223,3 +223,101 @@ fn interrupted_writer_before_rename() {
     let (_, view) = store.refresh(1, &Base::new(&[]), &[]).unwrap().unwrap();
     assert_eq!(view.lookup("q"), ["甲", "丙"]);
 }
+
+mod upgrade {
+    use super::*;
+    use keyink_core::rime::Row;
+
+    fn add(data: &mut Personal) -> Result<(), Error> {
+        data.edit("q", "丁", Add).map_err(|_| Error::Invalid)?;
+        Ok(())
+    }
+
+    #[test]
+    fn round_trip_preserves_rules_and_old_view() {
+        let temp = Temp::new("upgrade");
+        let store = Store::new(&temp.0);
+        let dir = temp.0.join("before");
+        let base = Base::new(&[Row {
+            line: 1,
+            raw: "",
+            code: "q",
+            text: "甲",
+            weight: None,
+            stem: None,
+        }]);
+        store.edit("q", "乙", Add).unwrap();
+        store.edit("q", "丙", Add).unwrap();
+        store.edit("q", "丙", Pin).unwrap();
+        store.edit("q", "乙", Hide).unwrap();
+        let (_, old) = store.refresh(0, &base, &[]).unwrap().unwrap();
+        let check = |data: &Personal| {
+            let view = data.compile(&base, &[]).map_err(|_| Error::Compile)?;
+            assert_eq!(view.lookup("q"), ["丙", "甲", "丁"]);
+            Ok(())
+        };
+        let receipt = store.upgrade(4, &dir, add, check).unwrap();
+        assert_eq!(receipt.number(), 5);
+        assert_eq!(old.lookup("q"), ["丙", "甲"]);
+        let (_, active) = store.refresh(4, &base, &[]).unwrap().unwrap();
+        assert_eq!(active.lookup("q"), ["丙", "甲", "丁"]);
+        assert_eq!(store.rollback(&receipt, &dir), Ok(6));
+        assert_eq!(store.rollback(&receipt, &dir), Err(Error::Conflict));
+        let reopened = Store::new(&temp.0);
+        let (_, restored) = reopened.refresh(5, &base, &[]).unwrap().unwrap();
+        assert_eq!(restored.lookup("q"), old.lookup("q"));
+        assert_eq!(reopened.edit("q", "乙", Show), Ok(7));
+        let (_, shown) = reopened.refresh(6, &base, &[]).unwrap().unwrap();
+        assert_eq!(shown.lookup("q"), ["丙", "甲", "乙"]);
+    }
+
+    #[test]
+    fn failed_steps_leave_live_bytes_untouched() {
+        let temp = Temp::new("upgrade-errors");
+        let store = Store::new(&temp.0);
+        store.edit("q", "甲", Add).unwrap();
+        let path = temp.0.join("personal.v1");
+        let before = fs::read(&path).unwrap();
+        let dir = temp.0.join("point");
+        let accept = |_: &Personal| Ok(());
+        let stale = store.upgrade(0, &dir, add, accept);
+        assert!(matches!(stale, Err(Error::Conflict)));
+        assert!(!dir.exists());
+        let partial = |data: &mut Personal| {
+            add(data)?;
+            Err(Error::Invalid)
+        };
+        let failed = store.upgrade(1, &dir, partial, accept);
+        assert!(matches!(failed, Err(Error::Invalid)));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let duplicate = store.upgrade(1, &dir, add, accept);
+        assert!(matches!(duplicate, Err(Error::Io)));
+        let reject = |_: &Personal| Err(Error::Compile);
+        let invalid = store.upgrade(1, &dir.join("reject"), add, reject);
+        assert!(matches!(invalid, Err(Error::Compile)));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let stage = temp.0.join(format!("stage-{}", std::process::id()));
+        fs::write(stage, b"held").unwrap();
+        let blocked = store.upgrade(1, &dir.join("busy"), add, accept);
+        assert!(matches!(blocked, Err(Error::Io)));
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert_eq!(fs::read(dir.join("personal.backup")).unwrap(), before);
+    }
+
+    #[test]
+    fn never_undo_another_write_or_accept_wrong_backup() {
+        let temp = Temp::new("rollback");
+        let store = Store::new(&temp.0);
+        let dir = temp.0.join("point");
+        let other = temp.0.join("other");
+        store.edit("q", "甲", Add).unwrap();
+        let receipt = store.upgrade(1, &dir, add, |_| Ok(())).unwrap();
+        store.backup(&other).unwrap();
+        assert_eq!(store.rollback(&receipt, &other), Err(Error::Conflict));
+        let writer = Store::new(&temp.0);
+        assert_eq!(writer.edit("q", "乙", Add), Ok(3));
+        assert_eq!(store.rollback(&receipt, &dir), Err(Error::Conflict));
+        let (_, view) = store.refresh(2, &Base::new(&[]), &[]).unwrap().unwrap();
+        assert_eq!(view.lookup("q"), ["甲", "丁", "乙"]);
+    }
+}
