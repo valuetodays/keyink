@@ -19,8 +19,32 @@
 
 - P05.02–04 在 keyink-dict 内存实现手动增删、置顶屏蔽、联合编译及来源回放。执行 cargo test --locked -p keyink-dict 和 bash scripts/verify.sh。失败不得替换活跃快照。
 - P05.05 持久化、并发写入与跨宿主更新，验证旧组合固定版本和新组合切换。独立于 settings.json。
-- P05.06 导入导出和备份恢复，逐项比较原文、顺序与偏好。P05.07 损坏、升级失败回退及综合回放。尚未确定磁盘格式，不接入真实用户数据或桌面。
+- P05.06 导入导出和备份恢复，逐项比较原文、顺序与偏好。P05.07 损坏、升级失败回退及综合回放。磁盘草案见下文，不接入真实用户数据或桌面。
 
 ## 前序证据
 
 [P04.07](11-p04-lifecycle.md) 频率修复 [PR #66](https://github.com/valuetodays/keyink/pull/66) head 8c5c78f123823ddd6aee5891ec55ef1b36ec0b47。[CI #196](https://github.com/valuetodays/keyink/actions/runs/52424237629) 测试 097b5890424e6545bfd40bb56eb6788b633b3325，[Main #197](https://github.com/valuetodays/keyink/actions/runs/52425343222) 测试 fa4275d1a710329b3074eb2d5bcee0ca719dc110。两次均 10 MHz、84 样本，专项 244756、245274 ms，Windows 132、Ubuntu 112 次测试通过。#197 两端各千次，静置 60 秒线程均 14 → 12 → 13，句柄分别 506 → 504 → 503、506 → 504 → 495。结论边界不变。
+
+## P05.05 管理侧存储与跨进程重读
+
+使用独立、可信、当前用户私有的本地目录，不写 settings.json。Rust 1.85.1，无新增依赖。管理端按次持有写锁，取得锁后读取最新版本并应用一条操作。只读端无需锁。先写同目录新文件、同步并关闭，再[重命名](https://doc.rust-lang.org/std/fs/fn.rename.html)发布。失败清理自身临时文件，不改旧版本。未承诺断电后目录元数据持久性。Windows 通过独占打开锁文件在进程退出时自动释放，其他目标使用排他新建锁，异常退出遗留锁时拒绝写入，不按时间抢锁。仅在确认所有写入进程退出后清理残留。后台管理操作可有限等待，禁止在按键回调执行。
+
+personal.v1 采用 SHA-256 十六进制首行，覆盖后续全部 UTF-8 字节。正文首行为 keyink-personal-v1、十进制代次，以 Tab 分隔。后续为 A/P/H、编码、原文三列，分别代表新增、置顶和屏蔽。按编码排序，每码保留新增顺序，偏好按原文排序。仅接受规范 LF 格式，最多 8 MiB、十万条。摘要用于检测损坏。文件是明文，不上传、不记录原文。首次缺文件视为代次零，重复操作不发布。损坏或未知版本禁止覆盖。观察者显式刷新，只接受更高版本，编译成功再交给 Session::replace_snapshot。尚未接入 TSF 通知。
+
+| 可重放输入 | 预期 |
+| --- | --- |
+| 保存含空格、扩展汉字、置顶、屏蔽，重复保存，重新打开 | 词序与偏好一致，无效操作不增代次 |
+| 两个独立测试进程各增加词条 | 读取端取得全部变化，无丢失，当前 q 保持旧候选，Esc 后重新输入看到新词 |
+| 截断、摘要不符、未知版本、非法字段、重复记录 | 读取失败，拒绝覆盖，不替换已用快照 |
+| 写锁占用、发布路径冲突 | 明确失败，旧文件不变，不删除他人暂存 |
+| 恢复备份时当前版本已改变 | 拒绝过期恢复，显式按最新版本重试，恢复后本地代次递增 |
+
+P05.06 首先提供内存字节导出与整份恢复接口，复用相同格式，不开放桌面文件选择或合并导入。P05.07 继续验证进程异常退出、升级恢复及桌面集成。执行 cargo test --locked -p keyink-dict 和 bash scripts/verify.sh。
+
+## P05.01–04 工程证据
+
+[PR #67](https://github.com/valuetodays/keyink/pull/67) head 58e6b5e0da461543e9240f5d83e86543ccb42f7c。[PR CI #198](https://github.com/valuetodays/keyink/actions/runs/52430094799) 测试 35305d957b8ed2180ded4f31d970189cb2df712a，[Main CI #199](https://github.com/valuetodays/keyink/actions/runs/52431313510) 测试 51426a8928e84d0a852e1327897e878a2822a7e4。Windows 136、Ubuntu 116 次测试全部通过，新增四项覆盖规则测试。生命周期均 84 样本，耗时 249887、246989 ms。
+
+## P05.05 验证记录
+
+[PR CI #200](https://github.com/valuetodays/keyink/actions/runs/52439361900) 两平台均在 rustfmt 失败，storage.rs 的快照编译调用链需要换行，未进入 Rust 测试。按差异调整，保留全部检查。
