@@ -192,3 +192,5 @@ Windows x64 Release，bash scripts/verify.sh，预计额外几十秒。独立临
 [Main #225](https://github.com/valuetodays/keyink/actions/runs/52468085006) 测试 5537a7dd62f558c15d2b5b2416d04a2311aece36，失败。B 十万条中位数 244598、135645、102124 微秒。C 一千条完成后，下档 File.Move 报访问被拒绝。只能定位到替换调用，不能认定具体占用者或断定产品也已失败。与 P04.06 同类，脚本和个人保存均只有一次替换尝试。
 
 仅在 Windows 原子替换遇到错误 5、32、33 时复用已同步的暂存文件，等待 2、4、8、16、32 ms 后分别再试。首次尝试前开始计时，脚本记录重试和成功发布数。其他错误或耗尽预算立即失败。Rust 验证有限次数、非目标错误、真实独占冲突时旧文件不变、暂存清理及解除后恢复。重跑原三档及所有断言，须完成 66 次替换和两端读回。脚本计数不代表 Rust 保存计数。
+
+[CI #226](https://github.com/valuetodays/keyink/actions/runs/52468626683) 新增 Windows 句柄测试的调用链换行未通过 rustfmt。按输出换行后执行全量回归。
