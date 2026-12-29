@@ -153,8 +153,10 @@ try {
             try {
                 [IO.File]::WriteAllText($settingsFile, '{"settings.version":2}')
                 [ProbeCheck]::RunSettings((Join-Path $gated 'keyink_tsf.dll'), $service, 5)
+                Write-Output "P05.08B profile=$profile pinned/next/corrupt/stale/reset OK"
                 Write-Output "P04.05 profile=$profile reload pinned/next/invalid/queued/recovery/language OK"
             } finally {
+                [IO.File]::Delete($personalFile)
                 [IO.File]::WriteAllText($settingsFile, $savedSettings)
             }
             & (Join-Path $PSScriptRoot 'test-loader-lifetime.ps1') -Dll (Join-Path $gated 'keyink_tsf.dll') -Build $profile

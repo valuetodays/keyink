@@ -99,15 +99,18 @@ impl Engine {
         {
             return;
         }
-        let Some(next) = keys.preferences().filter(|s| *s != self.settings) else {
+        let Some((next, data)) = keys.preferences() else {
             return;
         };
+        if next == self.settings && Arc::ptr_eq(&data, &self.data) {
+            return;
+        }
         let marks = match (self.settings.chinese_punctuation, next.chinese_punctuation) {
             (false, true) => Marks::Chinese,
             (true, false) => Marks::Ascii,
             _ => self.marks,
         };
-        let Some(driver) = Self::driver(&self.data, next, marks) else {
+        let Some(driver) = Self::driver(&data, next, marks) else {
             return;
         };
         let Some((_, focus)) = &mut self.document else {
@@ -122,6 +125,7 @@ impl Engine {
             ENGLISH.store(english, Ordering::Relaxed);
         }
         self.driver = driver;
+        self.data = data;
         self.settings = next;
         self.marks = marks;
     }

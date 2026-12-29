@@ -74,8 +74,8 @@ unsafe extern "system" fn load(instance: Handle, arg: Handle) {
             let _ = job.output.set(None);
             return;
         };
-        let (settings, feed, watch) = watch::connect();
-        if job.output.set(Some((data, settings, feed))).is_ok() {
+        let (loaded, watch) = watch::connect(data);
+        if job.output.set(Some(loaded)).is_ok() {
             READY.fetch_add(1, Ordering::Release);
         }
         // Release our Slot before waiting. Only live processors may keep the feed alive.
@@ -128,17 +128,11 @@ fn discover(module: Handle) -> Option<Arc<Data>> {
     let dir = path.parent()?;
     // Never search the host executable's directory, PATH or working directory.
     fixed(dir)?;
-    let base =
-        read(&dir.join("keyink.snapshot")).or_else(|| read(&dir.join("keyink-base.snapshot")))?;
-    match personal() {
-        Some(revision) => Some(Data::personalize(base, revision.data())),
-        None => Some(base),
-    }
+    read(&dir.join("keyink.snapshot")).or_else(|| read(&dir.join("keyink-base.snapshot")))
 }
 
-fn personal() -> Option<keyink_dict::compiler::personal::storage::Revision> {
+fn personal(settings: &Path) -> Option<keyink_dict::compiler::personal::storage::Revision> {
     use keyink_dict::compiler::personal::storage::Revision;
-    let settings = keyink_windows::settings::user_path().ok()?;
     let root = settings.parent()?;
     fixed(root)?;
     let meta = root.symlink_metadata().ok()?;
