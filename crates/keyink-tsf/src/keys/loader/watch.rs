@@ -1,5 +1,5 @@
 //! One directory notification per active DLL and user path. No host objects here.
-use super::{Handle, fixed};
+use super::{Data, Handle, Loaded, fixed, personal};
 use keyink_windows::settings::{Settings, user_path};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -59,17 +59,25 @@ impl Drop for Notification {
     }
 }
 
+struct Live {
+    settings: Settings,
+    data: Arc<Data>,
+    number: u64,
+}
+
 static SHARED: Mutex<Weak<Feed>> = Mutex::new(Weak::new());
 
 pub(in crate::keys) struct Feed {
     path: PathBuf,
-    value: Arc<Mutex<Settings>>,
+    base: Arc<Data>,
+    value: Arc<Mutex<Live>>,
     stop: Arc<OwnedHandle>,
 }
 
 impl Feed {
-    pub(in crate::keys) fn current(&self) -> Option<Settings> {
-        self.value.try_lock().ok().map(|s| *s)
+    pub(in crate::keys) fn current(&self) -> Option<(Settings, Arc<Data>)> {
+        let live = self.value.try_lock().ok()?;
+        Some((live.settings, live.data.clone()))
     }
 }
 
@@ -82,65 +90,97 @@ impl Drop for Feed {
 
 pub(super) struct Watch {
     path: PathBuf,
-    value: Arc<Mutex<Settings>>,
+    base: Arc<Data>,
+    value: Arc<Mutex<Live>>,
     stop: Arc<OwnedHandle>,
     notification: Option<Notification>,
 }
 
-pub(super) fn connect() -> (Settings, Option<Arc<Feed>>, Option<Watch>) {
+pub(super) fn connect(base: Arc<Data>) -> (Loaded, Option<Watch>) {
     let Some(path) = user_path().ok().filter(|p| fixed(p).is_some()) else {
-        return (Settings::default(), None, None);
+        return ((base, Settings::default(), None), None);
     };
     // Only loader callbacks take this lock. Never hold the publication lock during I/O.
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(feed) = shared.upgrade().filter(|feed| feed.path == path) {
-        let initial = *feed.value.lock().unwrap_or_else(|e| e.into_inner());
-        return (initial, Some(feed), None);
+    let matching = |feed: &Arc<Feed>| feed.path == path && Arc::ptr_eq(&feed.base, &base);
+    if let Some(feed) = shared.upgrade().filter(matching) {
+        let live = feed.value.lock().unwrap_or_else(|e| e.into_inner());
+        let initial = (live.data.clone(), live.settings, Some(feed.clone()));
+        return (initial, None);
     }
     // Arm before the first read so an atomic replacement cannot fall in between.
     let notification = Notification::open(&path);
     let initial = Settings::load(&path).unwrap_or_default();
+    let mut number = 0;
+    let mut data = base.clone();
+    if let Some(revision) = personal(&path) {
+        number = revision.number();
+        data = Data::personalize(base.clone(), revision.data());
+    }
     // SAFETY: unnamed, manual-reset event, no inherited handle or security pointer.
     let raw = unsafe { CreateEventW(ptr::null_mut(), 1, 0, ptr::null()) };
     if raw.is_null() {
-        return (initial, None, None);
+        return ((data, initial, None), None);
     }
     // SAFETY: exactly one owner for this freshly created event.
     let stop = Arc::new(unsafe { OwnedHandle::from_raw_handle(raw) });
-    let value = Arc::new(Mutex::new(initial));
+    let value = Arc::new(Mutex::new(Live {
+        settings: initial,
+        data: data.clone(),
+        number,
+    }));
     let feed = Arc::new(Feed {
         path: path.clone(),
+        base: base.clone(),
         value: value.clone(),
         stop: stop.clone(),
     });
     *shared = Arc::downgrade(&feed);
     let watch = Watch {
         path,
+        base,
         value,
         stop,
         notification,
     };
-    (initial, Some(feed), Some(watch))
+    ((data, initial, Some(feed)), Some(watch))
 }
 
 impl Watch {
     fn reload(&self) {
         // Absence during replace, invalid data and access errors keep the last good value.
-        let Some(next) = std::fs::symlink_metadata(&self.path)
+        let settings = std::fs::symlink_metadata(&self.path)
             .ok()
             .filter(|meta| meta.is_file())
-            .and_then(|_| Settings::read(&self.path).ok())
-        else {
-            #[cfg(keyink_test_gate)]
-            diagnostics::REJECTS.fetch_add(1, std::sync::atomic::Ordering::Release);
-            return;
-        };
+            .and_then(|_| Settings::read(&self.path).ok());
+        // Only this worker publishes to its Live value. Build outside the lock.
+        let update = personal(&self.path).and_then(|revision| {
+            let number = self.value.lock().unwrap_or_else(|e| e.into_inner()).number;
+            if revision.number() <= number {
+                return None;
+            }
+            let data = Data::personalize(self.base.clone(), revision.data());
+            Some((revision.number(), data))
+        });
         let mut current = self.value.lock().unwrap_or_else(|e| e.into_inner());
-        if next != *current {
-            *current = next;
-            drop(current);
-            #[cfg(keyink_test_gate)]
-            diagnostics::CHANGES.fetch_add(1, std::sync::atomic::Ordering::Release);
+        let retired = update.map(|(number, data)| {
+            current.number = number;
+            std::mem::replace(&mut current.data, data)
+        });
+        let changed = settings.filter(|next| *next != current.settings);
+        if let Some(next) = changed {
+            current.settings = next;
+        }
+        drop(current);
+        drop(retired);
+        #[cfg(keyink_test_gate)]
+        {
+            use std::sync::atomic::Ordering;
+            if changed.is_some() {
+                diagnostics::CHANGES.fetch_add(1, Ordering::Release);
+            } else if settings.is_none() {
+                diagnostics::REJECTS.fetch_add(1, Ordering::Release);
+            }
         }
     }
 
