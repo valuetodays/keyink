@@ -44,3 +44,7 @@ P05.06 首先提供内存字节导出与整份恢复接口，复用相同格式�
 ## P05.01–04 工程证据
 
 [PR #67](https://github.com/valuetodays/keyink/pull/67) head 58e6b5e0da461543e9240f5d83e86543ccb42f7c。[PR CI #198](https://github.com/valuetodays/keyink/actions/runs/52430094799) 测试 35305d957b8ed2180ded4f31d970189cb2df712a，[Main CI #199](https://github.com/valuetodays/keyink/actions/runs/52431313510) 测试 51426a8928e84d0a852e1327897e878a2822a7e4。Windows 136、Ubuntu 116 次测试全部通过，新增四项覆盖规则测试。生命周期均 84 样本，耗时 249887、246989 ms。
+
+## P05.05 验证记录
+
+[PR CI #200](https://github.com/valuetodays/keyink/actions/runs/52439361900) 两平台均在 rustfmt 失败，storage.rs 的快照编译调用链需要换行，未进入 Rust 测试。按差异调整，保留全部检查。
