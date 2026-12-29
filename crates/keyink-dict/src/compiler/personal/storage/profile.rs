@@ -19,7 +19,7 @@ impl Drop for Timer {
     }
 }
 
-fn code(mut i: usize) -> String {
+pub(super) fn code(mut i: usize) -> String {
     let mut key = [b'a'; 4];
     for byte in key.iter_mut().rev() {
         *byte += (i % 25) as u8;
