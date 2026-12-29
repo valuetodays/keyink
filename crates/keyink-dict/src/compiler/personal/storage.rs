@@ -147,6 +147,23 @@ fn acquire(path: PathBuf) -> Result<Guard, Error> {
     Err(Error::Busy)
 }
 
+/// In-memory proof of the before/after pair. No personal text is logged.
+pub struct Rollback {
+    number: u64,
+    before: [u8; 32],
+    after: [u8; 32],
+}
+
+impl Rollback {
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+}
+
+fn fingerprint(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 pub struct Store {
     root: PathBuf,
 }
@@ -180,17 +197,68 @@ impl Store {
     /// Use a separate private directory per backup. Never overwrite a file.
     pub fn backup(&self, directory: &Path) -> Result<u64, Error> {
         let revision = self.read()?;
-        let bytes = revision.export()?;
+        Self::save_backup(directory, &revision.export()?)?;
+        Ok(revision.number)
+    }
+
+    fn save_backup(directory: &Path, bytes: &[u8]) -> Result<(), Error> {
         fs::create_dir_all(directory)?;
         let path = directory.join("personal.backup");
         let mut file = File::create_new(&path)?;
-        let result = file.write_all(&bytes).and_then(|()| file.sync_all());
+        let result = file.write_all(bytes).and_then(|()| file.sync_all());
         drop(file);
         if let Err(error) = result {
             let _ = fs::remove_file(path);
             return Err(error.into());
         }
-        Ok(revision.number)
+        Ok(())
+    }
+
+    /// Both callbacks run under the writer lock. Do not reenter the store.
+    pub fn upgrade(
+        &self,
+        expected: u64,
+        directory: &Path,
+        transform: impl FnOnce(&mut Personal) -> Result<(), Error>,
+        validate: impl FnOnce(&Personal) -> Result<(), Error>,
+    ) -> Result<Rollback, Error> {
+        fs::create_dir_all(&self.root)?;
+        let _guard = acquire(self.root.join("writer.lock"))?;
+        let mut revision = self.read()?;
+        if revision.number != expected {
+            return Err(Error::Conflict);
+        }
+        let before = revision.export()?;
+        Self::save_backup(directory, &before)?;
+        let path = directory.join("personal.backup");
+        if read_file(&path, DATA_LIMIT).map_err(|_| Error::Io)? != before {
+            return Err(Error::Invalid);
+        }
+        transform(&mut revision.data)?;
+        validate(&revision.data)?;
+        let (number, after) = self.publish(revision)?;
+        Ok(Rollback {
+            number,
+            before: fingerprint(&before),
+            after,
+        })
+    }
+
+    pub fn rollback(&self, receipt: &Rollback, directory: &Path) -> Result<u64, Error> {
+        let path = directory.join("personal.backup");
+        let bytes = read_file(&path, DATA_LIMIT).map_err(|_| Error::Io)?;
+        if fingerprint(&bytes) != receipt.before {
+            return Err(Error::Conflict);
+        }
+        let backup = Revision::parse(&bytes)?;
+        self.update(|revision| {
+            let same = fingerprint(&revision.export()?) == receipt.after;
+            if revision.number != receipt.number || !same {
+                return Err(Error::Conflict);
+            }
+            revision.data = backup.data;
+            Ok(true)
+        })
     }
 
     pub fn restore_backup(&self, expected: u64, directory: &Path) -> Result<u64, Error> {
@@ -220,6 +288,10 @@ impl Store {
         if !change(&mut revision)? {
             return Ok(revision.number);
         }
+        self.publish(revision).map(|(number, _)| number)
+    }
+
+    fn publish(&self, mut revision: Revision) -> Result<(u64, [u8; 32]), Error> {
         revision.number = revision.number.checked_add(1).ok_or(Error::Invalid)?;
         let bytes = revision.export()?;
         let stage = self.root.join(format!("stage-{}", std::process::id()));
@@ -229,7 +301,7 @@ impl Store {
             file.sync_all()?;
             drop(file);
             fs::rename(&stage, self.root.join("personal.v1"))?;
-            Ok(revision.number)
+            Ok((revision.number, fingerprint(&bytes)))
         })();
         if result.is_err() {
             let _ = fs::remove_file(stage);
