@@ -1,5 +1,6 @@
 mod files;
 mod native;
+mod personal;
 mod template;
 #[cfg(test)]
 mod tests;
@@ -45,6 +46,11 @@ const ACCENT: u16 = 602;
 const RADIUS: u16 = 700;
 const PAD: u16 = 701;
 const PREVIEW: u16 = 18;
+const PERSONAL: u16 = 19;
+const CODE: u16 = 20;
+const WORD: u16 = 21;
+const RELOAD: u16 = 22;
+const FIRST_EDIT: u16 = 30;
 const BAD_COLOR: &str = "颜色请输入 auto 或 #RRGGBB，如 #2458A6。";
 
 fn color_index(color: Color) -> usize {
@@ -396,6 +402,13 @@ impl<'a> Editor<'a> {
                 self.dialog.text(SEARCH, query);
                 self.refresh()?;
             }
+            PERSONAL => {
+                let exe = std::env::current_exe().map_err(|_| FAILED)?;
+                std::process::Command::new(exe)
+                    .arg("--personal")
+                    .spawn()
+                    .map_err(|_| "无法打开用户词库。")?;
+            }
             OPEN => self.open_json()?,
             IMPORT | EXPORT => {
                 if let Some(path) = self.choose(id == EXPORT)? {
@@ -439,6 +452,12 @@ impl<'a> Editor<'a> {
 
 fn run() -> Result<()> {
     let path = user_path().map_err(|_| INVALID)?;
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--personal")
+    {
+        return personal::run(path.parent().ok_or(INVALID)?);
+    }
     let mut editor = Editor::open(&path)?;
     editor.dialog.show();
     while let Some(id) = editor.dialog.next() {

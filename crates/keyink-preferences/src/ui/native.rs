@@ -112,7 +112,11 @@ pub(super) struct Dialog(Handle);
 
 impl Dialog {
     pub(super) fn new() -> Option<Self> {
-        let data = super::template::build();
+        Self::create(false)
+    }
+
+    pub(super) fn create(personal: bool) -> Option<Self> {
+        let data = super::template::build(personal);
         // SAFETY: DWORD-aligned template stays live through synchronous creation.
         // Only standard controls are used. The callback never unwinds into USER32.
         let hwnd = unsafe {
@@ -138,6 +142,17 @@ impl Dialog {
             }
             keyink_render::Popup::preview(host, s)
         }
+    }
+
+    pub(super) fn raw(&self, id: u16) -> Option<String> {
+        // One extra unit detects overflow even for 256 supplementary characters.
+        let mut buffer = [0u16; 514];
+        // SAFETY: the control copies at most 513 units and a terminating NUL.
+        let n = unsafe { GetDlgItemTextW(self.0, id.into(), buffer.as_mut_ptr(), 514) };
+        if n > 512 {
+            return None;
+        }
+        String::from_utf16(&buffer[..n as usize]).ok()
     }
 
     pub(super) fn query(&self) -> String {

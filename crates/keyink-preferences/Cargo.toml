@@ -13,3 +13,4 @@ unsafe_op_in_unsafe_fn = "deny"
 [dependencies]
 keyink-windows = { path = "../keyink-windows" }
 keyink-render = { path = "../keyink-render" }
+keyink-dict = { path = "../keyink-dict" }

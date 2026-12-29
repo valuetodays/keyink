@@ -105,6 +105,7 @@ version = "0.1.0-dev"
 name = "keyink-preferences"
 version = "0.1.0-dev"
 dependencies = [
+ "keyink-dict",
  "keyink-render",
  "keyink-windows",
 ]
