@@ -30,6 +30,20 @@ pub struct Revision {
     data: Personal,
 }
 
+fn append_rule(body: &mut String, tag: char, code: &str, text: &str) {
+    #[cfg(test)]
+    if profile::LEGACY.get() {
+        body.push_str(&format!("{tag}\t{code}\t{text}\n"));
+        return;
+    }
+    body.push(tag);
+    body.push('\t');
+    body.push_str(code);
+    body.push('\t');
+    body.push_str(text);
+    body.push('\n');
+}
+
 impl Revision {
     pub fn from_file(path: &Path) -> Result<Self, Error> {
         let bytes = read_file(path, DATA_LIMIT).map_err(|_| Error::Io)?;
@@ -56,7 +70,7 @@ impl Revision {
             let pinned = page.pins.iter().map(|s| ('P', s));
             let hidden = page.hidden.iter().map(|s| ('H', s));
             for (tag, text) in added.chain(pinned).chain(hidden) {
-                body.push_str(&format!("{tag}\t{code}\t{text}\n"));
+                append_rule(&mut body, tag, code, text);
                 count += 1;
                 if count > ROW_LIMIT || body.len() + 65 > DATA_LIMIT {
                     return Err(Error::Invalid);
