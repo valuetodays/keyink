@@ -1,6 +1,8 @@
 //! Validate all v1 rows before publication. Only bounded rows are lazy.
 use keyink_core::session::Snapshot;
-use std::sync::OnceLock;
+use keyink_dict::compiler::personal::Personal;
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
 struct Row {
     key: [u8; 4],
@@ -21,7 +23,13 @@ impl Row {
     }
 }
 
+struct Overlay {
+    base: Arc<Data>,
+    pages: BTreeMap<String, Vec<String>>,
+}
+
 pub struct Data {
+    overlay: Option<Box<Overlay>>,
     body: String,
     rows: Vec<Row>,
 }
@@ -42,6 +50,18 @@ impl Drop for Data {
 }
 
 impl Data {
+    pub(in crate::keys) fn personalize(base: Arc<Self>, rules: &Personal) -> Arc<Self> {
+        let pages = rules.overlay(base.as_ref());
+        if pages.is_empty() {
+            return base;
+        }
+        Arc::new(Self {
+            overlay: Some(Box::new(Overlay { base, pages })),
+            body: String::new(),
+            rows: Vec::new(),
+        })
+    }
+
     pub(in crate::keys) fn matches_body(&self, bytes: &[u8]) -> bool {
         self.body.as_bytes() == bytes
     }
@@ -95,6 +115,7 @@ impl Data {
             return None;
         }
         Some(Self {
+            overlay: None,
             body: body.to_owned(),
             rows,
         })
@@ -103,6 +124,12 @@ impl Data {
 
 impl Snapshot for Data {
     fn lookup(&self, code: &str) -> &[String] {
+        if let Some(view) = &self.overlay {
+            return match view.pages.get(code) {
+                Some(items) => items,
+                None => view.base.lookup(code),
+            };
+        }
         let Some(packed) = key(code) else {
             return &[];
         };
@@ -116,6 +143,23 @@ impl Snapshot for Data {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personal_pages_are_private_and_can_be_empty() {
+        use keyink_dict::compiler::personal::Edit::*;
+        let base = Arc::new(Data::decode(b"keyink-v1\na\tone\nt\ttwo\nb\told\n").unwrap());
+        let mut rules = Personal::default();
+        rules.edit("a", "one", Hide).unwrap();
+        rules.edit("t", "two", Add).unwrap();
+        rules.edit("x", "new", Add).unwrap();
+        let view = Data::personalize(Arc::clone(&base), &rules);
+        assert!(view.lookup("a").is_empty());
+        assert_eq!(view.lookup("t"), ["two"]);
+        assert_eq!(view.lookup("x"), ["new"]);
+        assert_eq!(view.lookup("b"), ["old"]);
+        assert_eq!(base.lookup("a"), ["one"]);
+        assert!(base.lookup("x").is_empty());
+    }
 
     #[test]
     fn owns_unsorted_input_and_caches_only_hits() {

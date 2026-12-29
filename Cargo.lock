@@ -122,6 +122,7 @@ name = "keyink-tsf"
 version = "0.1.0-dev"
 dependencies = [
  "keyink-core",
+ "keyink-dict",
  "keyink-render",
  "keyink-windows",
  "sha2",
