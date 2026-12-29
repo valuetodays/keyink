@@ -128,8 +128,8 @@ fn discover(module: Handle) -> Option<Arc<Data>> {
     let dir = path.parent()?;
     // Never search the host executable's directory, PATH or working directory.
     fixed(dir)?;
-    let base = read(&dir.join("keyink.snapshot"))
-        .or_else(|| read(&dir.join("keyink-base.snapshot")))?;
+    let base =
+        read(&dir.join("keyink.snapshot")).or_else(|| read(&dir.join("keyink-base.snapshot")))?;
     match personal() {
         Some(revision) => Some(Data::personalize(base, revision.data())),
         None => Some(base),
