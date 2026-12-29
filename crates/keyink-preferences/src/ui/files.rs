@@ -45,19 +45,24 @@ unsafe extern "system" {
     fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
 }
 
-impl Editor<'_> {
-    pub(super) fn choose(&self, export: bool) -> Result<Option<PathBuf>> {
+impl super::Dialog {
+    pub(super) fn pick(
+        &self,
+        export: bool,
+        pattern: &str,
+        suffix: &str,
+    ) -> Result<Option<PathBuf>> {
         let mut path = vec![0u16; 32768];
-        let filter: Vec<_> = "JSON (*.json)\0*.json\0\0".encode_utf16().collect();
+        let filter: Vec<_> = pattern.encode_utf16().chain([0, 0]).collect();
         // SAFETY: this C structure contains only integers and nullable raw pointers.
         let mut data: OpenFileName = unsafe { std::mem::zeroed() };
         data.size = size_of::<OpenFileName>() as u32;
-        data.owner = self.dialog.handle();
+        data.owner = self.handle();
         data.filter = filter.as_ptr();
         data.filter_index = 1;
         data.file = path.as_mut_ptr();
         data.max_file = path.len() as u32;
-        let extension: Vec<_> = "json\0".encode_utf16().collect();
+        let extension: Vec<_> = suffix.encode_utf16().chain([0]).collect();
         data.default_extension = extension.as_ptr();
         data.flags = 0x80000 | 0x800 | 0x8 | 0x4; // Explorer, existing path, no chdir, hide read-only
         // SAFETY: owner and UTF-16 buffers live until the synchronous dialog returns.
@@ -78,6 +83,12 @@ impl Editor<'_> {
         }
         let end = path.iter().position(|x| *x == 0).ok_or("路径过长。")?;
         Ok(Some(OsString::from_wide(&path[..end]).into()))
+    }
+}
+
+impl Editor<'_> {
+    pub(super) fn choose(&self, export: bool) -> Result<Option<PathBuf>> {
+        self.dialog.pick(export, "JSON (*.json)\0*.json", "json")
     }
 
     pub(super) fn open_json(&self) -> Result<()> {
