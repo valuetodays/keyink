@@ -154,3 +154,72 @@ fn two_writers_and_live_session() {
     session.handle(q);
     assert_eq!(session.page().len(), 5);
 }
+
+#[test]
+fn file_restore_preserves_live_state_on_failure() {
+    let temp = Temp::new("backup");
+    let store = Store::new(&temp.0);
+    let good = temp.0.join("good");
+    let bad = temp.0.join("bad");
+    let live = temp.0.join("personal.v1");
+    store.edit("q", "甲", Add).unwrap();
+    assert_eq!(store.backup(&good), Ok(1));
+    store.edit("q", "乙", Add).unwrap();
+    let before = fs::read(&live).unwrap();
+    assert_eq!(store.backup(&good), Err(Error::Io));
+    fs::create_dir(&bad).unwrap();
+    let future = "keyink-personal-v2\t1\n";
+    let hash = Sha256::digest(future.as_bytes());
+    for input in [String::from("short"), format!("{hash:x}\n{future}")] {
+        fs::write(bad.join("personal.backup"), input).unwrap();
+        assert_eq!(store.restore_backup(2, &bad), Err(Error::Invalid));
+        assert_eq!(fs::read(&live).unwrap(), before);
+    }
+    assert_eq!(store.restore_backup(1, &good), Err(Error::Conflict));
+    assert_eq!(store.restore_backup(2, &good), Ok(3));
+    let (_, view) = store.refresh(2, &Base::new(&[]), &[]).unwrap().unwrap();
+    assert_eq!(view.lookup("q"), ["甲"]);
+}
+
+#[test]
+fn interrupted_writer_before_rename() {
+    const CHILD: &str = "KEYINK_TEST_STAGED_EXIT";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let store = Store::new(Path::new(&root));
+        let _guard = acquire(store.root.join("writer.lock")).unwrap();
+        let mut next = store.read().unwrap();
+        next.data.edit("q", "乙", Add).unwrap();
+        next.number += 1;
+        let name = format!("stage-{}", std::process::id());
+        let mut file = File::create_new(store.root.join(name)).unwrap();
+        file.write_all(&next.export().unwrap()).unwrap();
+        file.sync_all().unwrap();
+        std::process::exit(42);
+    }
+    let temp = Temp::new("exit");
+    let store = Store::new(&temp.0);
+    store.edit("q", "甲", Add).unwrap();
+    let live = temp.0.join("personal.v1");
+    let before = fs::read(&live).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .arg("interrupted_writer_before_rename")
+        .env(CHILD, &temp.0)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let stage = temp.0.join(format!("stage-{}", child.id()));
+    assert_eq!(child.wait().unwrap().code(), Some(42));
+    assert_eq!(fs::read(&live).unwrap(), before);
+    assert_eq!(store.read().unwrap().number(), 1);
+    let staged = fs::read(&stage).unwrap();
+    assert_eq!(Revision::parse(&staged).unwrap().number(), 2);
+    #[cfg(not(windows))]
+    {
+        assert_eq!(store.edit("q", "丙", Add), Err(Error::Busy));
+        fs::remove_file(temp.0.join("writer.lock")).unwrap();
+    }
+    assert_eq!(store.edit("q", "丙", Add), Ok(2));
+    assert_eq!(fs::read(stage).unwrap(), staged);
+    let (_, view) = store.refresh(1, &Base::new(&[]), &[]).unwrap().unwrap();
+    assert_eq!(view.lookup("q"), ["甲", "丙"]);
+}
