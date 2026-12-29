@@ -410,3 +410,16 @@ parse_trial.rs 每档每轮对同一字节做两次完整解析，轮换先后�
 - Windows 十万条 hash 第 100 次释放后工作集回落至 6.45 和 6.67 MiB。第二轮第 10、25、50、75、100 次释放后私有提交分别为 3.19、3.15、4.65、3.11、3.78 MiB，端点上升但过程波动。
 - Ubuntu 十万条 hash 静置后 RSS 仍高出基线约 20.3 MiB，两轮第 10 至 100 次释放后匿名驻留在各采样点约 21.73 MiB。树集合也有留存。不能由进程计数器区分分配器缓存、仍可达对象和其他来源。未观察到两轮后段持续上升，不据此证明无泄漏或长期稳定。
 - 保留现行查重与同步策略。未调整系统分配器或强制回收，未引入产品依赖或后台服务。多宿主同载和实际桌面占用不在此实验范围。
+
+### P05.12E 合并复验
+
+[PR CI #245](https://github.com/valuetodays/keyink/actions/runs/52502494635) 测试 ff67d37b5badefcc7b4b5a1309747bc00a9d243e，[Main #246](https://github.com/valuetodays/keyink/actions/runs/52504217098) 测试 abb5957e46ca0d700e9619970cbd8e0a47de1da4。两轮 Windows 178、Ubuntu 146 次 Rust 测试通过，含 Release 重跑，每端 112 点。主线十万条两次进程峰值增量（MiB）Windows 树 19.59、19.52，哈希 17.95、18.01；Ubuntu 树 21.70、21.70，哈希 20.29、20.32。哈希静置后 RSS 较基线 Windows 高 1.43、0.87，Ubuntu 高 20.29、20.32。Ubuntu 释放后第 10 到 100 次匿名驻留两组均约 21.73 MiB，保留前述结论边界。
+
+## P05.12F Windows 双宿主词库内存
+
+由 test-probe.ps1 在原 P05.10C 结束后单独运行。复用 measure-hosts.ps1、ProbeCheck.cs 和 Release TSF DLL，新增 host-memory.ps1 采样函数。预计增加 2–4 分钟。真实 DLL 与模拟 TSF 上下文，非真实应用。参考 [Process.Refresh](https://learn.microsoft.com/dotnet/api/system.diagnostics.process.refresh)、[PrivateMemorySize64](https://learn.microsoft.com/dotnet/api/system.diagnostics.process.privatememorysize64) 和 [WorkingSet64](https://learn.microsoft.com/dotnet/api/system.diagnostics.process.workingset64)。
+
+1. 每组新开两个独立 pwsh STA 宿主、隔离配置，使用同一单条基础词库。依次测试仅两条标志规则的对照、1000、10000、100000、再一次 100000 条。先按原协议验证四实例和关闭三个后的存活实例，清空个人规则并验证读回，取此时双端为基线。
+2. 每组固定规模，三个 22 次区段共 66 次原子替换，交替验证两个不同提交结果，沿用原发布重试和超时。首轮从空规则加载，后 65 次同规模热更。每次从发布前到两端确认间重复刷新进程指标，记录轮询点数、各宿主的私有提交和工作集最大值，以及同一轮询内两端相加的最大值。目标间隔 5 ms，实际受调度影响。采样峰值可能低估瞬时峰值，不能据此证明两个版本的精确共存时间。两个进程工作集相加可能重复计算共享页。
+3. 采集基线、第 1、2、22、44、66 次读回后、加载静置 5 秒、确认最终实例关闭并释放 DLL 后、卸载静置 5 秒。保留宿主直至最后采样。每点记录私有提交、工作集、累计工作集高水位、句柄与线程。观察单端与合计相对基线差、后段趋势、静置恢复和对照组开销。不得把 CLR/JIT、分配器留存或调度噪声直接归因于 KeyInk。
+4. 每组要求 66 次双端读回、每次至少一个有效采样、9 个双端检查点、卸载断言和正常退出。每组输出开始、结束及耗时；失败必须中止并清理。保留原 66 次延迟实验及全部原门禁。重复出现持续增长再定位，不能由单次峰值判定泄漏或长期稳定。桌面实机仍暂缓。
