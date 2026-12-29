@@ -67,6 +67,9 @@ try {
             Assert-TrialCheck 'OK'
             if ($profile -eq 'release') {
                 & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2 -CheckReload
+                foreach ($size in 2, 1000, 10000, 100000, 100000) {
+                    & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2 -CheckReload -MemoryRows $size
+                }
             }
             # Keep the old processors alive while later activations see different files.
             [ProbeCheck]::RunProcessors($copy, [Action[int]]{
