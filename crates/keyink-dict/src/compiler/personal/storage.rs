@@ -230,7 +230,10 @@ impl Store {
         if next.number == current {
             return Ok(None);
         }
-        let compiled = next.data.compile(base, layers).map_err(|_| Error::Compile)?;
+        let compiled = next
+            .data
+            .compile(base, layers)
+            .map_err(|_| Error::Compile)?;
         Ok(Some((next.number, Arc::new(compiled))))
     }
 }
