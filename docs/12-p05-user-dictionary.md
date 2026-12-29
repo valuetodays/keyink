@@ -128,3 +128,5 @@ Windows debug 和 release 在临时目录中用 QVLF 验证。基础首项急转
 | 单一、多码、缺码、坏表 | 唯一回填，多码显式选择，错误不写入，不把旧词的建议套用到新词 |
 
 Windows 使用 bash scripts/verify.sh，含 debug 与 release。系统文件对话框点击、字体和桌面观感待实机。性能专项单独验收。
+
+[CI #215](https://github.com/valuetodays/keyink/actions/runs/52457955208) 两平台在 personal.rs 与 template.rs 的 rustfmt 换行校验失败，未进入测试。按差异调整后重跑全部检查。
