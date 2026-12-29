@@ -112,7 +112,9 @@ fn replay(rows: usize) {
     assert_eq!(reopened.number(), 23);
     assert_eq!(reopened.data().rules().count(), rows);
     let pages = reopened.data().overlay(&base);
-    let expected = ["样例7", "样例1", "样例2", "样例3", "样例4", "样例5", "样例6"];
+    let expected = [
+        "样例7", "样例1", "样例2", "样例3", "样例4", "样例5", "样例6",
+    ];
     for i in 0..groups {
         assert!(pages[&code(i)] == expected);
     }
