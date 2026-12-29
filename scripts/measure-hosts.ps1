@@ -178,7 +178,7 @@ try {
         $phases = @('before','one','four','manual','personal','reset','scale','survivor','done')
     }
     if ($MemoryRows) {
-        $phases = @('before','one','four','manual','personal','reset','scale','survivor','unloaded','done')
+        $phases = @('before','one','four','manual','personal','reset','scale','survivor','settingsRead','replayed','closed','unloaded','done')
     }
     $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
     $ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
@@ -210,6 +210,17 @@ try {
                         'survivor' {
                             Start-Sleep -Seconds 5
                             Read-HostPoint 'loadedIdle'
+                        }
+                        'settingsRead' {
+                            Read-HostPoint 'settingsRead'
+                        }
+                        'replayed' {
+                            Read-HostPoint 'replayed'
+                            Start-Sleep -Seconds 5
+                            Read-HostPoint 'beforeClose'
+                        }
+                        'closed' {
+                            Read-HostPoint 'closed'
                         }
                         'unloaded' {
                             Read-HostPoint 'unloaded'
@@ -265,7 +276,7 @@ try {
             }
         }
     }
-    if ($MemoryRows -and ($memory.points -ne 9 -or $memory.updates -ne 66)) {
+    if ($MemoryRows -and ($memory.points -ne 13 -or $memory.updates -ne 66)) {
         throw 'Incomplete host memory matrix'
     }
     $complete = $true
