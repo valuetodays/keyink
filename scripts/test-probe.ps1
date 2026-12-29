@@ -70,6 +70,11 @@ try {
                 foreach ($size in 2, 1000, 10000, 100000, 100000) {
                     & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers 2 -CheckReload -MemoryRows $size
                 }
+                foreach ($hostCount in 1, 4, 8) {
+                    foreach ($size in 2, 100000) {
+                        & (Join-Path $PSScriptRoot 'measure-hosts.ps1') -Dll $copy -Rounds 1 -Workers $hostCount -CheckReload -MemoryRows $size
+                    }
+                }
             }
             # Keep the old processors alive while later activations see different files.
             [ProbeCheck]::RunProcessors($copy, [Action[int]]{
