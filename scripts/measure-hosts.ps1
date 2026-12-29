@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Dll,
     [ValidateRange(1, 10)][int]$Rounds = 3,
-    [ValidateRange(1, 4)][int]$Workers = 4,
+    [ValidateRange(1, 8)][int]$Workers = 4,
     [switch]$CheckReload,
     [ValidateSet(0, 2, 1000, 10000, 100000)][int]$MemoryRows = 0
 )
@@ -15,12 +15,17 @@ $folder = Join-Path $isolated 'KeyInk'
 $label = 'P05.10C'
 $complete = $false
 if ($MemoryRows) {
-    if (-not $CheckReload -or $Workers -ne 2 -or $Rounds -ne 1) {
-        throw 'Memory trial requires one reload round and two workers'
+    if (-not $CheckReload -or $Workers -notin 1, 2, 4, 8 -or $Rounds -ne 1) {
+        throw 'Memory trial requires one reload round and 1, 2, 4 or 8 workers'
     }
     . (Join-Path $PSScriptRoot 'host-memory.ps1')
+    $trial = 'P05.12F'
     $label = 'P05.12F-scale'
-    Write-Host "P05.12F start=$([DateTimeOffset]::UtcNow.ToString('o')) rows=$MemoryRows expected_s=15-60"
+    if ($Workers -ne 2) {
+        $trial = "P05.12G hosts=$Workers"
+        $label = "P05.12G-scale workers=$Workers"
+    }
+    Write-Host "$trial start=$([DateTimeOffset]::UtcNow.ToString('o')) rows=$MemoryRows expected_s=15-150"
 }
 function Publish-Preferences([bool]$automatic) {
     $staged = Join-Path $folder 'staged.json'
@@ -44,6 +49,8 @@ function Measure-PersonalScale([int]$generation) {
     $hz = [Diagnostics.Stopwatch]::Frequency
     $ok = $false
     $published = 0
+    $readbacks = 0
+    $allTimes = [Collections.Generic.List[long]]::new()
     $retries = @{ 5 = 0; 32 = 0; 33 = 0 }
     Write-Host "$label start=$([DateTimeOffset]::UtcNow.ToString('o')) hz=$hz expected_s=10-60"
     try {
@@ -100,7 +107,7 @@ function Measure-PersonalScale([int]$generation) {
                 $latest = $start
                 $index = 0
                 if ($MemoryRows) {
-                    $pending = Wait-HostSamples
+                    $pending = @(Wait-HostSamples)
                 }
                 foreach ($proc in $children) {
                     if ($MemoryRows) {
@@ -117,6 +124,7 @@ function Measure-PersonalScale([int]$generation) {
                         throw 'Invalid host clock'
                     }
                     $latest = [Math]::Max($latest, $end)
+                    $readbacks++
                 }
                 if ($MemoryRows) {
                     Complete-HostUpdate
@@ -128,11 +136,19 @@ function Measure-PersonalScale([int]$generation) {
             if ($samples.Count -ne 20) {
                 throw 'Incomplete personal samples'
             }
+            $allTimes.AddRange($samples)
             $samples.Sort()
             Write-Host "$label rows=$rows hosts=$Workers n=20 us_p50=$($samples[9]) p95=$($samples[18]) max=$($samples[19])"
         }
         if ($published -ne 66) {
             throw 'Incomplete replacement count'
+        }
+        if ($readbacks -ne (66 * $Workers) -or $allTimes.Count -ne 60) {
+            throw 'Incomplete personal readbacks'
+        }
+        $allTimes.Sort()
+        if ($MemoryRows) {
+            Write-Host "$label hosts=$Workers rows=$MemoryRows readbacks=$readbacks n=60 us_p50=$($allTimes[29]) p95=$($allTimes[56]) max=$($allTimes[59])"
         }
         $ok = $true
     } finally {
@@ -286,7 +302,7 @@ try {
     }
     $watch.Stop()
     if ($MemoryRows) {
-        Write-Host "P05.12F end=$([DateTimeOffset]::UtcNow.ToString('o')) rows=$MemoryRows points=$($memory.points) updates=$($memory.updates) elapsed_ms=$($watch.ElapsedMilliseconds) success=$complete"
+        Write-Host "$trial end=$([DateTimeOffset]::UtcNow.ToString('o')) rows=$MemoryRows points=$($memory.points) updates=$($memory.updates) elapsed_ms=$($watch.ElapsedMilliseconds) success=$complete"
     }
     Write-Host "HOSTS end=$([DateTimeOffset]::UtcNow.ToString('o')) elapsed_ms=$($watch.ElapsedMilliseconds)"
 }

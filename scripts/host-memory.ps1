@@ -3,7 +3,7 @@ $memory = @{
     points = 0
     updates = 0
     polls = 0
-    maximum = [long[]]::new(6)
+    maximum = [long[]]::new(2 * ($Workers + 1))
 }
 function Read-HostPoint([string]$phase) {
     $fields = @()
@@ -20,24 +20,29 @@ function Read-HostPoint([string]$phase) {
         }
         $fields += "$privateBytes,$working,$peak,$handles,$threads"
     }
-    if ($fields.Count -ne 2) {
-        throw 'Expected two live hosts'
+    if ($fields.Count -ne $Workers) {
+        throw 'Missing live hosts'
     }
     $memory.points++
-    Write-Host "P05.12F rows=$MemoryRows phase=$phase a=$($fields[0]) b=$($fields[1])"
+    $values = for ($k = 0; $k -lt $Workers; $k++) {
+        $key = [char](97 + $k)
+        "$key=$($fields[$k])"
+    }
+    Write-Host "$trial rows=$MemoryRows phase=$phase $($values -join ' ')"
 }
 
 function Update-HostPeak {
-    $a = $children[0]
-    $b = $children[1]
-    $a.Refresh()
-    $b.Refresh()
-    $pa = $a.PrivateMemorySize64
-    $pb = $b.PrivateMemorySize64
-    $wa = $a.WorkingSet64
-    $wb = $b.WorkingSet64
-    $values = @($pa, $pb, ($pa + $pb), $wa, $wb, ($wa + $wb))
-    for ($k = 0; $k -lt 6; $k++) {
+    $stride = $Workers + 1
+    $values = [long[]]::new(2 * $stride)
+    for ($k = 0; $k -lt $Workers; $k++) {
+        $process = $children[$k]
+        $process.Refresh()
+        $values[$k] = $process.PrivateMemorySize64
+        $values[$stride + $k] = $process.WorkingSet64
+        $values[$Workers] += $values[$k]
+        $values[$stride + $Workers] += $values[$stride + $k]
+    }
+    for ($k = 0; $k -lt $values.Length; $k++) {
         if ($values[$k] -le 0) {
             throw 'Invalid host memory sample'
         }
@@ -47,11 +52,24 @@ function Update-HostPeak {
 }
 
 function Wait-HostSamples {
-    $tasks = @($children[0].StandardOutput.ReadLineAsync(), $children[1].StandardOutput.ReadLineAsync())
+    $tasks = @()
+    foreach ($process in $children) {
+        $tasks += $process.StandardOutput.ReadLineAsync()
+    }
+    if ($tasks.Count -ne $Workers) {
+        throw 'Missing pending host readbacks'
+    }
     $limit = [Diagnostics.Stopwatch]::StartNew()
     do {
         Update-HostPeak
-        if ($tasks[0].IsCompleted -and $tasks[1].IsCompleted) {
+        $ready = $true
+        foreach ($readback in $tasks) {
+            if (-not $readback.IsCompleted) {
+                $ready = $false
+                break
+            }
+        }
+        if ($ready) {
             break
         }
         if ($limit.ElapsedMilliseconds -ge 30000) {
@@ -69,9 +87,12 @@ function Complete-HostUpdate {
         Read-HostPoint "read$stepNumber"
     }
     if ($stepNumber -in 1, 22, 44, 66) {
+        if ($memory.polls -lt 1) {
+            throw 'Missing memory polls'
+        }
         $values = $memory.maximum -join ','
-        Write-Host "P05.12F rows=$MemoryRows through=$stepNumber polls=$($memory.polls) maxima=$values"
-        $memory.maximum = [long[]]::new(6)
+        Write-Host "$trial rows=$MemoryRows through=$stepNumber polls=$($memory.polls) maxima=$values"
+        $memory.maximum = [long[]]::new(2 * ($Workers + 1))
         $memory.polls = 0
     }
 }
