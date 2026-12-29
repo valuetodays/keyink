@@ -184,3 +184,11 @@ Windows x64 Release，bash scripts/verify.sh，预计额外几十秒。独立临
 - D 若重读成本显著，验证直接复用锁内成功发布的版本，保留并发代次校验和显式刷新。相同脚本和断言回归。跨 runner 绝对耗时只作观察。
 
 [PR CI #222](https://github.com/valuetodays/keyink/actions/runs/52466263233) Windows 隐藏编辑跑完，十万条 total/write/refresh 中位数分别 242612/135660/99518 微秒。生成脚本时替换字符串中的美元和单引号被解释为后缀引用，时间戳正则内误插入脚本尾段，PowerShell 解析失败。C 无数据，整轮失败。删除重复段并恢复完整数字校验，重跑原矩阵。
+
+### P05.10C 替换失败与回归
+
+[PR #76](https://github.com/valuetodays/keyink/pull/76) head 6f0575313c3eb0db287d9450baac123ee64c931b，[PR CI #224](https://github.com/valuetodays/keyink/actions/runs/52466781223) 测试 178faacb01af800d3ded6554eeb3ff8e53fe82c1。Windows 153、Ubuntu 125 次 Rust 测试通过。十万条 B 总耗时、保存和重读中位数 185248、102637、76912 微秒。C 三档 p50 为 45742、49936、262626 微秒。
+
+[Main #225](https://github.com/valuetodays/keyink/actions/runs/52468085006) 测试 5537a7dd62f558c15d2b5b2416d04a2311aece36，失败。B 十万条中位数 244598、135645、102124 微秒。C 一千条完成后，下档 File.Move 报访问被拒绝。只能定位到替换调用，不能认定具体占用者或断定产品也已失败。与 P04.06 同类，脚本和个人保存均只有一次替换尝试。
+
+仅在 Windows 原子替换遇到错误 5、32、33 时复用已同步的暂存文件，等待 2、4、8、16、32 ms 后分别再试。首次尝试前开始计时，脚本记录重试和成功发布数。其他错误或耗尽预算立即失败。Rust 验证有限次数、非目标错误、真实独占冲突时旧文件不变、暂存清理及解除后恢复。重跑原三档及所有断言，须完成 66 次替换和两端读回。脚本计数不代表 Rust 保存计数。
