@@ -621,6 +621,25 @@ public static class ProbeCheck {
                 Panel(ctx, false);
                 return;
             }
+            if (settingsCase == 9 || settingsCase == 10) {
+                string expectedWord = settingsCase == 9 ? "墨迹" : "急转";
+                var limit = System.Diagnostics.Stopwatch.StartNew();
+                do {
+                    int before = ctx.Writes;
+                    foreach (char key in "QVLF") {
+                        press(key);
+                    }
+                    Panel(ctx, false);
+                    Check(ctx.Writes == before + 1, "personal commit count");
+                    if (ctx.Written.EndsWith(expectedWord, StringComparison.Ordinal)) {
+                        return;
+                    }
+                    string previous = settingsCase == 9 ? "急转" : "墨迹";
+                    Check(ctx.Written.EndsWith(previous, StringComparison.Ordinal), "unexpected personal text");
+                    System.Threading.Thread.Sleep(15);
+                } while (limit.ElapsedMilliseconds < 10000);
+                throw new InvalidOperationException("personal publication timeout");
+            }
             if (settingsCase == 6 || settingsCase == 7) {
                 bool expectAuto = settingsCase == 6;
                 var elapsed = System.Diagnostics.Stopwatch.StartNew();
@@ -697,6 +716,43 @@ public static class ProbeCheck {
                 TypeWord();
                 Panel(ctx, true);
                 press(27);
+                Panel(ctx, false);
+                void PublishPersonal(int revision, string rows) {
+                    var path = System.IO.Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),
+                        "KeyInk", "personal.v1");
+                    string body = "keyink-personal-v1\t" + revision + "\n" + rows;
+                    var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+                    var digest = System.Security.Cryptography.SHA256.HashData(bytes);
+                    string hash = Convert.ToHexString(digest).ToLowerInvariant();
+                    System.IO.File.WriteAllText(path + ".new", revision == 0 ? "bad" : hash + "\n" + body);
+                    System.IO.File.Move(path + ".new", path, true);
+                }
+                // A settings publication is a barrier after reading the personal file.
+                press(81);
+                press(86);
+                PublishPersonal(3, "A\tqvlf\t墨迹\nH\tqvlf\t键墨\n");
+                Replace(auto, true);
+                press(76);
+                press(70);
+                Panel(ctx, true);
+                press(32);
+                Check(ctx.Writes == 5 && ctx.Written.EndsWith("键墨"), "personal old composition");
+                TypeWord();
+                Check(ctx.Writes == 6 && ctx.Written.EndsWith("墨迹"), "personal next composition");
+                PublishPersonal(0, "");
+                Replace(manual, true);
+                TypeWord();
+                press(32);
+                Check(ctx.Writes == 7 && ctx.Written.EndsWith("墨迹"), "personal corrupt");
+                PublishPersonal(2, "");
+                Replace(auto, true);
+                TypeWord();
+                Check(ctx.Writes == 8 && ctx.Written.EndsWith("墨迹"), "personal stale");
+                PublishPersonal(4, "");
+                Replace(manual, true);
+                TypeWord();
+                press(32);
+                Check(ctx.Writes == 9 && ctx.Written.EndsWith("键墨"), "personal reset");
                 Panel(ctx, false);
                 return;
             }
@@ -1425,12 +1481,16 @@ public static class ProbeCheck {
         if (reload) {
             Pause("manual");
             VerifyReload(4, 6);
+            Pause("personal");
+            VerifyReload(4, 9);
         }
         for (int i = objects.Length - 1; i > 0; i--) {
             Close(i);
         }
         Check(unload() == 1, "remaining processor");
         if (reload) {
+            Pause("reset");
+            VerifyReload(1, 10);
             Pause("survivor");
             VerifyReload(1, 7);
         }
