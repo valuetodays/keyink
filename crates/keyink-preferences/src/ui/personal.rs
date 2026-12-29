@@ -20,7 +20,12 @@ pub(super) const ACTIONS: [(&str, Edit); 6] = [
 const READ: &str = "无法读取个人词库，请检查文件或备份。";
 const INVALID_WORD: &str = "请输入 1 至 4 位编码和 1 至 256 个有效字符。";
 
+#[cfg(all(test, not(debug_assertions)))]
+mod scale;
+
 struct Manager {
+    #[cfg(test)]
+    timing: (u128, u128),
     dialog: Dialog,
     root: PathBuf,
     base: Option<Arc<Base>>,
@@ -34,6 +39,8 @@ impl Manager {
     fn open(root: &Path) -> Result<Self> {
         let store = Store::new(root);
         let mut manager = Self {
+            #[cfg(test)]
+            timing: (0, 0),
             root: root.to_owned(),
             base: None,
             choosing: false,
@@ -230,6 +237,8 @@ impl Manager {
         let code = code.trim().to_ascii_lowercase();
         let text = self.dialog.raw(WORD).ok_or(INVALID_WORD)?;
         let old = self.revision.number();
+        #[cfg(test)]
+        let start = std::time::Instant::now();
         let result = self.store.edit_checked(Some(old), &code, &text, op);
         let number = result.map_err(|error| match error {
             Error::Invalid => INVALID_WORD,
@@ -237,7 +246,14 @@ impl Manager {
             Error::Busy => "词库正忙，请稍后重试。",
             _ => "保存失败，请检查词库和文件权限。",
         })?;
+        #[cfg(test)]
+        let saved = std::time::Instant::now();
         self.revision = self.store.read().map_err(|_| READ)?;
+        #[cfg(test)]
+        {
+            let write = saved.duration_since(start).as_micros();
+            self.timing = (write, saved.elapsed().as_micros());
+        }
         self.list()?;
         let message = match number == old {
             true => "规则没有变化。",
