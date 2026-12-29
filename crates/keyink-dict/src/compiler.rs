@@ -1,4 +1,6 @@
 //! Compile selected packages away from the input thread.
+pub mod personal;
+
 use crate::{Entry, Package};
 use keyink_core::dictionary::Dictionary;
 use keyink_core::rime::Row;
@@ -78,6 +80,9 @@ impl Compiled {
         let codes: BTreeSet<_> = base.chain(extra).collect();
         let mut data = String::from("keyink-v1\n");
         for code in codes {
+            if self.lookup(code).is_empty() {
+                continue;
+            }
             data.push_str(code);
             for item in self.lookup(code) {
                 if item.chars().count() > 256
