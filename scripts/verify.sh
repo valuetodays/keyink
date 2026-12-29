@@ -39,4 +39,5 @@ if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
     cargo build --locked --release -p keyink-preferences
     pwsh -STA -NoProfile -NonInteractive -File scripts/test-probe.ps1
     pwsh -STA -NoProfile -NonInteractive -File scripts/measure-reload.ps1
+    pwsh -STA -NoProfile -NonInteractive -File scripts/measure-lifecycle.ps1
 fi
