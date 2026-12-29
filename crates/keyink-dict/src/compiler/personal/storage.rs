@@ -219,6 +219,8 @@ impl Store {
             Err(e) => Err(e.into()),
             Ok(_) => {
                 let bytes = read_file(&path, DATA_LIMIT).map_err(|_| Error::Io)?;
+                #[cfg(test)]
+                profile::mark("read");
                 Revision::parse(&bytes)
             }
         }
@@ -357,8 +359,14 @@ impl Store {
     ) -> Result<Revision, Error> {
         fs::create_dir_all(&self.root)?;
         let _guard = acquire(self.root.join("writer.lock"))?;
+        #[cfg(test)]
+        profile::mark("lock");
         let mut revision = self.read()?;
+        #[cfg(test)]
+        profile::mark("parse");
         if change(&mut revision)? {
+            #[cfg(test)]
+            profile::mark("edit");
             self.publish(&mut revision)?;
         }
         Ok(revision)
@@ -367,13 +375,25 @@ impl Store {
     fn publish(&self, revision: &mut Revision) -> Result<(u64, [u8; 32]), Error> {
         revision.number = revision.number.checked_add(1).ok_or(Error::Invalid)?;
         let bytes = revision.export()?;
+        #[cfg(test)]
+        profile::mark("encode");
         let stage = self.root.join(format!("stage-{}", std::process::id()));
         let mut file = File::create_new(&stage)?;
+        #[cfg(test)]
+        profile::mark("create");
         let result = (|| {
             file.write_all(&bytes)?;
+            #[cfg(test)]
+            profile::mark("write");
             file.sync_all()?;
+            #[cfg(test)]
+            profile::mark("sync");
             drop(file);
+            #[cfg(test)]
+            profile::mark("close");
             replace_file(&stage, &self.root.join("personal.v1"))?;
+            #[cfg(test)]
+            profile::mark("replace");
             Ok((revision.number, fingerprint(&bytes)))
         })();
         if result.is_err() {
@@ -405,5 +425,7 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod profile;
 #[cfg(test)]
 mod tests;

@@ -34,6 +34,7 @@ cargo test --locked -p keyink-core --example audit_coverage
 cargo test --locked -p keyink-core --example bench_dictionary
 cargo test --locked -p keyink-dict --example index_trial
 cargo run --locked --release -p keyink-dict --example personal_trial
+cargo test --locked --release -p keyink-dict --lib -- --show-output --test-threads=1
 if [[ "$actual_host" == x86_64-pc-windows-msvc ]]; then
     cargo build --locked --release -p keyink-tsf
     cargo test --locked --release -p keyink-preferences -- --show-output
