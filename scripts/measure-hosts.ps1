@@ -32,6 +32,8 @@ function Measure-PersonalScale([int]$generation) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $hz = [Diagnostics.Stopwatch]::Frequency
     $ok = $false
+    $published = 0
+    $retries = @{ 5 = 0; 32 = 0; 33 = 0 }
     Write-Host "P05.10C start=$([DateTimeOffset]::UtcNow.ToString('o')) hz=$hz expected_s=10-60"
     try {
         $stage = Join-Path $isolated 'next.v1'
@@ -60,7 +62,20 @@ function Measure-PersonalScale([int]$generation) {
                 $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
                 [IO.File]::WriteAllText($stage, $hash.ToLowerInvariant() + "`n" + $body)
                 $start = [Diagnostics.Stopwatch]::GetTimestamp()
-                [IO.File]::Move($stage, $live, $true)
+                for ($attempt = 0; $attempt -le 5; $attempt++) {
+                    try {
+                        [IO.File]::Move($stage, $live, $true)
+                        $published++
+                        break
+                    } catch {
+                        $code = $_.Exception.GetBaseException().HResult -band 0xffff
+                        if ($attempt -eq 5 -or -not $retries.ContainsKey($code)) {
+                            throw "Personal replace failed code=$code rows=$rows step=$step attempt=$($attempt + 1)"
+                        }
+                        $retries[$code]++
+                        [Threading.Thread]::Sleep(2 -shl $attempt)
+                    }
+                }
                 foreach ($proc in $children) {
                     $proc.StandardInput.WriteLine('sample')
                 }
@@ -86,9 +101,13 @@ function Measure-PersonalScale([int]$generation) {
             $samples.Sort()
             Write-Host "P05.10C rows=$rows hosts=$Workers n=20 us_p50=$($samples[9]) p95=$($samples[18]) max=$($samples[19])"
         }
+        if ($published -ne 66) {
+            throw 'Incomplete replacement count'
+        }
         $ok = $true
     } finally {
         $timer.Stop()
+        Write-Host "P05.10C published=$published access=$($retries[5]) share=$($retries[32]) lock=$($retries[33])"
         Write-Host "P05.10C end=$([DateTimeOffset]::UtcNow.ToString('o')) elapsed_ms=$($timer.ElapsedMilliseconds) success=$ok"
     }
 }
