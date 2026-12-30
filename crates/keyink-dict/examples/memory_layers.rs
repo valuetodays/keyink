@@ -66,7 +66,7 @@ impl Snapshot for View {
     }
 }
 
-struct Probe(Instant);
+struct Probe(Instant, String);
 
 impl Probe {
     fn point(&mut self, stage: &str, bytes: usize, capacity: usize) {
@@ -118,12 +118,36 @@ fn load(probe: &mut Probe, lower: &Arc<Compiled>, groups: usize, number: u64) ->
     let revision = Revision::parse(&bytes).unwrap();
     assert_eq!(revision.number(), number);
     assert_eq!(revision.data().rules().count(), groups * 10);
-    probe.point("parsed", groups * 10, 0);
-    let pages = revision.data().overlay(lower.as_ref());
-    assert_eq!(pages.len(), groups);
-    probe.point("overlay", groups, 0);
-    drop(revision);
-    drop(bytes);
+    let pages = match probe.1.as_str() {
+        "measure" => {
+            probe.point("parsed", groups * 10, 0);
+            let pages = revision.data().overlay(lower.as_ref());
+            assert_eq!(pages.len(), groups);
+            probe.point("overlay", groups, 0);
+            drop(revision);
+            drop(bytes);
+            pages
+        }
+        #[cfg(feature = "overlay-trial")]
+        _ => {
+            drop(bytes);
+            probe.point("parsed", groups * 10, 0);
+            let pages = match probe.1.as_str() {
+                "borrow" => {
+                    let pages = revision.data().overlay(lower.as_ref());
+                    drop(revision);
+                    pages
+                }
+                "consume" => revision.into_overlay(lower.as_ref()),
+                _ => unreachable!(),
+            };
+            assert_eq!(pages.len(), groups);
+            probe.point("overlay", groups, 0);
+            pages
+        }
+        #[cfg(not(feature = "overlay-trial"))]
+        _ => unreachable!(),
+    };
     let view = Arc::new(View {
         lower: Arc::clone(lower),
         pages,
@@ -152,8 +176,8 @@ fn session(view: &Arc<View>) -> Session<View> {
     Session::new(Arc::clone(view), 9.try_into().unwrap(), policy)
 }
 
-fn replay(groups: usize) {
-    let mut probe = Probe(Instant::now());
+fn replay(groups: usize, mode: String) {
+    let mut probe = Probe(Instant::now(), mode);
     probe.point("warm", 0, 0);
     probe.point("baseline", 0, 0);
     let compiled = lower(&mut probe, groups);
@@ -207,7 +231,9 @@ fn main() {
     assert!(matches!(rows, 1000 | 10000 | 100000));
     match std::env::args().nth(1).as_deref() {
         Some("seed") => seed(rows / 10),
-        Some("measure") => replay(rows / 10),
+        Some("measure") => replay(rows / 10, "measure".into()),
+        #[cfg(feature = "overlay-trial")]
+        Some(mode @ ("borrow" | "consume")) => replay(rows / 10, mode.into()),
         _ => panic!(),
     }
 }
