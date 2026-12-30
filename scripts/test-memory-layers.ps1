@@ -1,9 +1,9 @@
 # P05.12H. One blocked child per trial, no registration or real dictionaries.
-param([switch]$Compare)
+param([switch]$Compare, [switch]$Lifetime)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
-Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare expected_seconds=30-120"
+Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime expected_seconds=30-180"
 $stages = ('warm baseline base_read base_rows base_index base_only extra_read package extra_index lower ' +
     'read parsed overlay retained one batch single read parsed overlay retained new_only released settled').Split(' ')
 function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder) {
@@ -23,7 +23,13 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
         }
         if ($Mode -ne 'seed') {
             $i = 0
-            foreach ($stage in $stages) {
+            $sequence = $stages
+            $required = 24
+            if ($Mode -in 'hold','early') {
+                $sequence = 'warm baseline read rows decision body encoded checked strings payload released settled'.Split(' ')
+                $required = 12
+            }
+            foreach ($stage in $sequence) {
                 $lineTask = $child.StandardOutput.ReadLineAsync()
                 if (!$lineTask.Wait(60000) -or $lineTask.Result -notmatch "^$stage ([0-9]+) ([0-9]+) ([0-9]+)$") {
                     throw "protocol $i"
@@ -38,6 +44,9 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
                 $label = switch ($Mode) {
                     'measure' { 'H' }
                     'borrow' { 'IA' }
+                    'hold' { 'JA' }
+                    'early' { 'JB' }
+                    'copy' { 'JC' }
                     'consume' { 'IB' }
                     default { throw 'mode' }
                 }
@@ -46,7 +55,7 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
                 $child.StandardInput.Flush()
                 $i++
             }
-            if ($i -ne 24) {
+            if ($i -ne $required) {
                 throw 'count'
             }
         }
@@ -70,7 +79,18 @@ try {
         $folder = [IO.Directory]::CreateTempSubdirectory('keyink-layers-').FullName
         try {
             Invoke-LayerChild seed $rows 0 $folder
-            if ($Compare) {
+            if ($Lifetime -and $Compare) {
+                throw 'conflicting trials'
+            }
+            if ($Lifetime) {
+                Invoke-LayerChild hold $rows 1 $folder
+                Invoke-LayerChild early $rows 1 $folder
+                Invoke-LayerChild early $rows 2 $folder
+                Invoke-LayerChild hold $rows 2 $folder
+                foreach ($round in 1,2) {
+                    Invoke-LayerChild copy $rows $round $folder
+                }
+            } elseif ($Compare) {
                 Invoke-LayerChild borrow $rows 1 $folder
                 Invoke-LayerChild consume $rows 1 $folder
                 Invoke-LayerChild consume $rows 2 $folder

@@ -138,6 +138,11 @@ fn load(probe: &mut Probe, lower: &Arc<Compiled>, groups: usize, number: u64) ->
                     drop(revision);
                     pages
                 }
+                "copy" => {
+                    let pages = revision.trial_copy(lower.as_ref());
+                    drop(revision);
+                    pages
+                }
                 "consume" => revision.into_overlay(lower.as_ref()),
                 _ => unreachable!(),
             };
@@ -221,6 +226,43 @@ fn replay(groups: usize, mode: String) {
     assert!(Revision::parse(&corrupt).is_err());
 }
 
+#[cfg(feature = "overlay-trial")]
+fn lifetime(rows: usize, early: bool) {
+    let mut probe = Probe(Instant::now(), String::new());
+    probe.point("warm", 0, 0);
+    probe.point("baseline", 0, 0);
+    let mut bytes = fs::read("1").unwrap();
+    probe.point("read", bytes.len(), bytes.capacity());
+    let revision = Revision::trial_parse(&bytes, early, |stage, len, cap| {
+        match stage {
+            "rows" => assert!(len == rows && cap >= rows),
+            "checked" => assert!(len == rows && cap == rows / 10),
+            "strings" => assert!(len == rows + rows / 10 && cap == rows * 2),
+            "payload" => assert!(len == rows * 7 + rows / 10 * 4 && cap >= len),
+            "encoded" => assert!(len == bytes.len() && cap >= len),
+            "body" => assert!(len + 65 == bytes.len() && cap >= len),
+            "decision" => {}
+            _ => unreachable!(),
+        }
+        probe.point(stage, len, cap);
+    })
+    .unwrap();
+    assert_eq!(revision.number(), 1);
+    assert_eq!(revision.data().rules().count(), rows);
+    drop(revision);
+    probe.point("released", 0, 0);
+    std::thread::sleep(Duration::from_secs(5));
+    probe.point("settled", 0, 0);
+
+    let original = Revision::parse(&bytes).unwrap();
+    let trial = Revision::trial_parse(&bytes, early, |_, _, _| {}).unwrap();
+    assert!(original.export().unwrap() == bytes);
+    assert!(trial.export().unwrap() == bytes);
+    bytes[0] ^= 1;
+    assert!(Revision::parse(&bytes).is_err());
+    assert!(Revision::trial_parse(&bytes, early, |_, _, _| {}).is_err());
+}
+
 fn main() {
     std::panic::set_hook(Box::new(|info| {
         if let Some(loc) = info.location() {
@@ -233,7 +275,9 @@ fn main() {
         Some("seed") => seed(rows / 10),
         Some("measure") => replay(rows / 10, "measure".into()),
         #[cfg(feature = "overlay-trial")]
-        Some(mode @ ("borrow" | "consume")) => replay(rows / 10, mode.into()),
+        Some(mode @ ("borrow" | "consume" | "copy")) => replay(rows / 10, mode.into()),
+        #[cfg(feature = "overlay-trial")]
+        Some(mode @ ("hold" | "early")) => lifetime(rows, mode == "early"),
         _ => panic!(),
     }
 }

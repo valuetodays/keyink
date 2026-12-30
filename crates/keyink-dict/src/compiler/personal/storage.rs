@@ -470,6 +470,9 @@ mod profile;
 mod tests;
 
 #[cfg(feature = "overlay-trial")]
+mod lifetime;
+
+#[cfg(feature = "overlay-trial")]
 mod ownership {
     use super::Revision;
     use keyink_core::session::Snapshot;
@@ -533,6 +536,7 @@ mod ownership {
         let expected = revision.data.overlay(&lower);
         assert!(expected["a"] == ["乙", "丁", "甲"]);
         assert!(expected["b"].is_empty());
+        assert!(revision.trial_copy(&lower) == expected);
         assert!(revision.into_overlay(&lower) == expected);
     }
 }
