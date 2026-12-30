@@ -8,10 +8,13 @@ impl Revision {
             // Borrow instead of moving the set so the caller owns it until return.
             "K0" => Self::parse_with(bytes, |line| seen.len() < ROW_LIMIT && seen.insert(line)),
             "K1" => Self::parse(bytes),
-            "K2" => Self::decode::<true, false>(bytes, move |line| {
+            "K2" => Self::decode::<true, false, false>(bytes, move |line| {
                 seen.len() < ROW_LIMIT && seen.insert(line)
             }),
-            "K3" => Self::decode::<false, true>(bytes, move |line| {
+            "K3" => Self::decode::<false, true, false>(bytes, move |line| {
+                seen.len() < ROW_LIMIT && seen.insert(line)
+            }),
+            "M1" => Self::decode::<false, false, true>(bytes, move |line| {
                 seen.len() < ROW_LIMIT && seen.insert(line)
             }),
             _ => Err(Error::Invalid),
