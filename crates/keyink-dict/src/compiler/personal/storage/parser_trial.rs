@@ -28,7 +28,7 @@ fn parser_controls_keep_v1_contract() {
         format!("{hash:x}\n{body}").into_bytes()
     }
 
-    for mode in ["K0", "K1", "K2", "K3"] {
+    for mode in ["K0", "K1", "K2", "K3", "M1"] {
         for body in [
             "keyink-personal-v1\t0\n",
             "keyink-personal-v1\t2\nA\ta\t甲\nA\ta\t乙\nP\ta\t乙\nH\ta\t甲\n",
@@ -41,6 +41,11 @@ fn parser_controls_keep_v1_contract() {
         }
         for lines in [
             "A\ta\t甲\nA\tb\t乙\nA\ta\t甲\n",
+            "A\ta\t甲\nA\ta\t甲\n",
+            "A\ta\t甲\nA\tb\t乙\nA\ta\t丙\n",
+            "A\ta\t甲\nQ\ta\t乙\n",
+            "A\ta\t甲\nA\ta\t\n",
+            "P\ta\t甲\nA\ta\t乙\n",
             "A\tb\t乙\nA\ta\t甲\n",
             "Q\ta\t甲\n",
             "A\ta\t甲\r\n",
@@ -53,5 +58,38 @@ fn parser_controls_keep_v1_contract() {
         }
         let large = vec![0; DATA_LIMIT + 1];
         assert!(Revision::parser_trial(&large, mode).is_err());
+    }
+}
+
+#[test]
+fn contiguous_pages_and_row_limit() {
+    use super::{Digest, Personal, Sha256, grouped};
+    use std::fmt::Write;
+
+    let lines = "A\ta\t甲\nA\taa\t乙\nA\taa\t丙\nP\taa\t乙\nH\taa\t丙\nA\taaa\t丁\n";
+    let mut data = Personal::default();
+    let visits = grouped(&mut data, lines.lines(), |_| true).unwrap();
+    assert_eq!(visits, 3);
+    assert_eq!(data.rules().count(), 6);
+    let mut body = format!("keyink-personal-v1\t1\n{lines}");
+    for i in 6..ROW_LIMIT {
+        writeln!(body, "A\taaaa\t{i}").unwrap();
+    }
+    for overflow in [false, true] {
+        if overflow {
+            body.push_str("A\taaaa\textra\n");
+        }
+        let hash = Sha256::digest(body.as_bytes());
+        let bytes = format!("{hash:x}\n{body}");
+        for mode in ["K1", "M1"] {
+            let result = Revision::parser_trial(bytes.as_bytes(), mode);
+            if overflow {
+                assert!(matches!(result, Err(Error::Invalid)));
+            } else {
+                let revision = result.unwrap();
+                assert_eq!(revision.data().rules().count(), ROW_LIMIT);
+                assert!(revision.export().unwrap() == bytes.as_bytes());
+            }
+        }
     }
 }
