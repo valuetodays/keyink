@@ -113,6 +113,39 @@ fn grouped<'a>(
     Ok(visits)
 }
 
+fn buffered<'a>(
+    data: &mut Personal,
+    lines: impl Iterator<Item = &'a str>,
+    mut accept: impl FnMut(&'a str) -> bool,
+) -> Result<usize, Error> {
+    let mut current = "";
+    let mut page = super::Page::default();
+    let mut flushes = 0;
+    for line in lines {
+        if !accept(line) {
+            return Err(Error::Invalid);
+        }
+        let (code, tag, text) = fields(line)?;
+        if code != current {
+            if !current.is_empty() {
+                if code < current {
+                    return Err(Error::Invalid);
+                }
+                let finished = std::mem::take(&mut page);
+                data.pages.insert(current.to_owned(), finished);
+                flushes += 1;
+            }
+            current = code;
+        }
+        apply_rule(&mut page, tag, text)?;
+    }
+    if !current.is_empty() {
+        data.pages.insert(current.to_owned(), page);
+        flushes += 1;
+    }
+    Ok(flushes)
+}
+
 impl Revision {
     pub fn from_file(path: &Path) -> Result<Self, Error> {
         let bytes = read_file(path, DATA_LIMIT).map_err(|_| Error::Io)?;
@@ -169,10 +202,10 @@ impl Revision {
         bytes: &'a [u8],
         accept_row: impl FnMut(&'a str) -> bool,
     ) -> Result<Self, Error> {
-        Self::decode::<false, false, false>(bytes, accept_row)
+        Self::decode::<false, false, false, false>(bytes, accept_row)
     }
 
-    fn decode<'a, const REUSE: bool, const RESERVE: bool, const GROUPED: bool>(
+    fn decode<'a, const REUSE: bool, const RESERVE: bool, const RUN: bool, const STAGE: bool>(
         bytes: &'a [u8],
         mut accept: impl FnMut(&'a str) -> bool,
     ) -> Result<Self, Error> {
@@ -195,7 +228,9 @@ impl Revision {
             .and_then(|s| s.parse::<u64>().ok())
             .ok_or(Error::Invalid)?;
         let mut data = Personal::default();
-        if GROUPED {
+        if STAGE {
+            buffered(&mut data, lines, |line| number != 0 && accept(line))?;
+        } else if RUN {
             grouped(&mut data, lines, |line| number != 0 && accept(line))?;
         } else {
             for line in lines {
