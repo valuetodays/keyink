@@ -135,3 +135,24 @@ jobs:
       - name: Compare K1, M1 and buffered pages
         shell: pwsh
         run: ./scripts/test-memory-layers.ps1 -Distribution -Buffered ${{ matrix.tags }}
+
+  reuse-ratio:
+    name: Reuse ratio (${{ matrix.tags }}, ${{ matrix.layout }})
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tags: [added, mixed]
+        layout: [spread, cluster]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check ratio fixtures
+        run: cargo test --locked --release -p keyink-dict --features overlay-trial --example memory_layers reuse_counts_match_opportunities
+      - name: Build locked distribution experiment
+        run: cargo build --locked --release -p keyink-dict --features overlay-trial --example memory_layers
+      - name: Measure repeat ratio crossover
+        shell: pwsh
+        run: ./scripts/test-memory-layers.ps1 -Distribution -Buffered ${{ matrix.tags }} -Ratio ${{ matrix.layout }}
