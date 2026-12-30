@@ -130,9 +130,9 @@ impl Revision {
 
     fn parse_with<'a>(
         bytes: &'a [u8],
-        accept: impl FnMut(&'a str) -> bool,
+        accept_row: impl FnMut(&'a str) -> bool,
     ) -> Result<Self, Error> {
-        Self::decode::<false, false>(bytes, accept)
+        Self::decode::<false, false>(bytes, accept_row)
     }
 
     fn decode<'a, const REUSE: bool, const RESERVE: bool>(
