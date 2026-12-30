@@ -40,7 +40,7 @@ impl Revision {
             false => Some(seen),
         };
         point("decision", 0, 0);
-        let mut body = format!("keyink-personal-v1\t{}\n", number);
+        let mut body = format!("keyink-personal-v1\t{number}\n");
         let mut count = 0;
         for (code, page) in &data.pages {
             let added = page.added.iter().map(|s| ('A', s));
