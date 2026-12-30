@@ -294,6 +294,52 @@ fn parser(rows: usize, mode: &str) {
     probe.point("settled", 0, 0);
 }
 
+#[cfg(feature = "overlay-trial")]
+fn distribution(rows: usize, shape: &str) {
+    let widths = match shape {
+        "hot" => vec![rows / 10; 10],
+        "tail" => {
+            let unit = rows / 1000;
+            let mut counts = vec![200; unit];
+            counts.extend(std::iter::repeat_n(20, 10 * unit));
+            counts.extend(std::iter::repeat_n(5, 40 * unit));
+            counts.extend(std::iter::repeat_n(1, 400 * unit));
+            counts
+        }
+        _ => {
+            let width = shape.parse::<usize>().unwrap();
+            assert!(matches!(width, 1 | 2 | 5 | 10 | 20));
+            vec![width; rows / width]
+        }
+    };
+    assert_eq!(widths.iter().sum::<usize>(), rows);
+    let header = "keyink-personal-v1\t1\n";
+    let mut body = String::from(header);
+    let mut serial = 0;
+    for (index, count) in widths.iter().enumerate() {
+        let key = code(index);
+        for _ in 0..*count {
+            writeln!(body, "A\t{key}\t词{serial:05}").unwrap();
+            serial += 1;
+        }
+    }
+    assert_eq!(serial, rows);
+    assert_eq!(body.len(), header.len() + 16 * rows);
+    let hash = Sha256::digest(body.as_bytes());
+    let document = format!("{hash:x}\n{body}");
+    let parsed = Revision::parse(document.as_bytes()).unwrap();
+    let mut rules = parsed.data().rules();
+    for (index, count) in widths.into_iter().enumerate() {
+        let key = code(index);
+        for _ in 0..count {
+            assert!(rules.next().unwrap().0 == key);
+        }
+    }
+    assert!(rules.next().is_none());
+    assert!(parsed.export().unwrap() == document.as_bytes());
+    write_new("1", &document);
+}
+
 fn main() {
     std::panic::set_hook(Box::new(|info| {
         if let Some(loc) = info.location() {
@@ -305,6 +351,8 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         #[cfg(feature = "overlay-trial")]
         Some(mode @ ("K0" | "K1" | "K2" | "K3")) => parser(rows, mode),
+        #[cfg(feature = "overlay-trial")]
+        Some("distribution") => distribution(rows, &std::env::args().nth(3).unwrap()),
         Some("seed") => seed(rows / 10),
         Some("measure") => replay(rows / 10, "measure".into()),
         #[cfg(feature = "overlay-trial")]
