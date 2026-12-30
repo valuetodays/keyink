@@ -85,3 +85,17 @@ jobs:
           set -euo pipefail
           cargo test --locked --release -p keyink-dict --features overlay-trial --lib parser_controls_keep_v1_contract
           pwsh -NoProfile -File scripts/test-memory-layers.ps1 -Parser
+
+  rule-distribution:
+    name: Rule distribution (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build locked distribution experiment
+        run: cargo build --locked --release -p keyink-dict --features overlay-trial --example memory_layers
+      - name: Compare code reuse across sparse and dense fixtures
+        shell: pwsh
+        run: ./scripts/test-memory-layers.ps1 -Distribution
