@@ -99,3 +99,19 @@ jobs:
       - name: Compare code reuse across sparse and dense fixtures
         shell: pwsh
         run: ./scripts/test-memory-layers.ps1 -Distribution
+
+  contiguous-pages:
+    name: Contiguous pages (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check contiguous pages and v1 contracts
+        run: cargo test --locked --release -p keyink-dict --features overlay-trial --lib storage::parser_trial
+      - name: Build locked distribution experiment
+        run: cargo build --locked --release -p keyink-dict --features overlay-trial --example memory_layers
+      - name: Compare contiguous pages with the official parser
+        shell: pwsh
+        run: ./scripts/test-memory-layers.ps1 -Distribution -Contiguous
