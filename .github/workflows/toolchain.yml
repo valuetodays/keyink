@@ -73,3 +73,9 @@ jobs:
           cargo test --locked --release -p keyink-dict --features overlay-trial --lib consumed_pages_match_borrowed_pages
           cargo build --locked --release -p keyink-dict --features overlay-trial --example memory_layers
           pwsh -NoProfile -File scripts/test-memory-layers.ps1 -Compare
+      - name: Measure parser lifetime and copy-only overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p keyink-dict --features overlay-trial --lib lifetime_rejects_invalid_v1
+          pwsh -NoProfile -File scripts/test-memory-layers.ps1 -Lifetime
