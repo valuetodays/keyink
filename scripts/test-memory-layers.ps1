@@ -1,0 +1,79 @@
+# P05.12H. One blocked child per trial, no registration or real dictionaries.
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$clock = [Diagnostics.Stopwatch]::StartNew()
+Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) expected_seconds=40-120"
+$stages = ('warm baseline base_read base_rows base_index base_only extra_read package extra_index lower ' +
+    'read parsed overlay retained one batch single read parsed overlay retained new_only released settled').Split(' ')
+function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder) {
+    $child = [Diagnostics.Process]::new()
+    $info = $child.StartInfo
+    $info.FileName = $binary
+    $info.WorkingDirectory = $Folder
+    $info.Arguments = "$Mode $Rows"
+    $info.UseShellExecute = $false
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $started = $false
+    try {
+        $started = $child.Start()
+        if (!$started) {
+            throw 'start'
+        }
+        if ($Mode -eq 'measure') {
+            $i = 0
+            foreach ($stage in $stages) {
+                $lineTask = $child.StandardOutput.ReadLineAsync()
+                if (!$lineTask.Wait(60000) -or $lineTask.Result -notmatch "^$stage ([0-9]+) ([0-9]+) ([0-9]+)$") {
+                    throw "protocol $i"
+                }
+                $child.Refresh()
+                $commit = $child.PrivateMemorySize64
+                $ws = $child.WorkingSet64
+                $peak = $child.PeakWorkingSet64
+                if ($commit -le 0 -or $ws -le 0 -or $peak -lt $ws) {
+                    throw 'counters'
+                }
+                Write-Host "H $Rows $Round $i $($lineTask.Result) $commit $ws $peak"
+                $child.StandardInput.WriteLine('ok')
+                $child.StandardInput.Flush()
+                $i++
+            }
+            if ($i -ne 24) {
+                throw 'count'
+            }
+        }
+        $child.StandardInput.Close()
+        if (!$child.WaitForExit(30000) -or $child.ExitCode -ne 0 -or $child.StandardOutput.ReadToEnd().Length -ne 0) {
+            throw 'exit'
+        }
+    } finally {
+        if ($started -and !$child.HasExited) {
+            $child.Kill($true)
+            $child.WaitForExit()
+        }
+        $child.Dispose()
+    }
+}
+
+$success = $false
+try {
+    $binary = (Resolve-Path (Join-Path $PSScriptRoot '../target/release/examples/memory_layers.exe')).Path
+    foreach ($rows in 1000,10000,100000) {
+        $folder = [IO.Directory]::CreateTempSubdirectory('keyink-layers-').FullName
+        try {
+            Invoke-LayerChild seed $rows 0 $folder
+            foreach ($round in 1,2) {
+                Invoke-LayerChild measure $rows $round $folder
+            }
+        } finally {
+            [IO.Directory]::Delete($folder, $true)
+        }
+    }
+    $success = $true
+} catch {
+    Write-Host "layers failed line=$($_.InvocationInfo.ScriptLineNumber)"
+    exit 1
+} finally {
+    Write-Host "layers end=$([DateTimeOffset]::UtcNow.ToString('o')) elapsed_ms=$($clock.ElapsedMilliseconds) success=$success"
+}
