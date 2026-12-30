@@ -468,3 +468,71 @@ mod parse_trial;
 mod profile;
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "overlay-trial")]
+mod ownership {
+    use super::Revision;
+    use keyink_core::session::Snapshot;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    impl Revision {
+        /// Trial only. Consume a validated revision for query-only pages.
+        pub fn into_overlay(self, snapshot: &impl Snapshot) -> BTreeMap<String, Vec<String>> {
+            let mut pages = BTreeMap::new();
+            for (code, page) in self.data.pages {
+                let mut seen = BTreeSet::new();
+                let mut items = Vec::new();
+                for text in snapshot.lookup(&code) {
+                    if seen.insert(text.as_str()) && !page.hidden.contains(text) {
+                        items.push(text.clone());
+                    }
+                }
+                // Additions are unique by edit and canonical parser contracts.
+                for text in page.added {
+                    if !seen.contains(text.as_str()) && !page.hidden.contains(&text) {
+                        items.push(text);
+                    }
+                }
+                items.sort_by_key(|text| !page.pins.contains(text));
+                pages.insert(code, items);
+            }
+            pages
+        }
+    }
+
+    #[test]
+    fn consumed_pages_match_borrowed_pages() {
+        use super::Edit::{Add, Hide, Pin};
+
+        struct Lower(Vec<String>);
+        impl Snapshot for Lower {
+            fn lookup(&self, code: &str) -> &[String] {
+                match code {
+                    "a" => &self.0,
+                    _ => &[],
+                }
+            }
+        }
+
+        let lower = Lower(vec!["甲".into(), "乙".into(), "甲".into(), "丙".into()]);
+        let mut revision = Revision::default();
+        assert!(Revision::default().into_overlay(&lower).is_empty());
+        for (code, text, op) in [
+            ("a", "甲", Add),
+            ("a", "丁", Add),
+            ("a", "丁", Pin),
+            ("a", "乙", Pin),
+            ("a", "丙", Pin),
+            ("a", "丙", Hide),
+            ("b", "甲", Add),
+            ("b", "甲", Hide),
+        ] {
+            assert!(revision.data.edit(code, text, op).unwrap());
+        }
+        revision.data.edit("c", &"词".repeat(256), Add).unwrap();
+        let expected = revision.data.overlay(&lower);
+        assert!(expected["a"] == ["乙", "丁", "甲"]);
+        assert!(expected["b"].is_empty());
+        assert!(revision.into_overlay(&lower) == expected);
+    }
+}
