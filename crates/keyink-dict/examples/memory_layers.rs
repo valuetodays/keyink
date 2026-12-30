@@ -350,7 +350,7 @@ fn main() {
     assert!(matches!(rows, 1000 | 10000 | 100000));
     match std::env::args().nth(1).as_deref() {
         #[cfg(feature = "overlay-trial")]
-        Some(mode @ ("K0" | "K1" | "K2" | "K3")) => parser(rows, mode),
+        Some(mode @ ("K0" | "K1" | "K2" | "K3" | "M1")) => parser(rows, mode),
         #[cfg(feature = "overlay-trial")]
         Some("distribution") => distribution(rows, &std::env::args().nth(3).unwrap()),
         Some("seed") => seed(rows / 10),
