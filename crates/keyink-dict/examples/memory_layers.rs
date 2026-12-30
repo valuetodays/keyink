@@ -296,6 +296,10 @@ fn parser(rows: usize, mode: &str) {
 
 #[cfg(feature = "overlay-trial")]
 fn distribution(rows: usize, shape: &str) {
+    use keyink_dict::compiler::personal::Edit;
+
+    let mixed = shape.starts_with("mixed-");
+    let shape = shape.strip_prefix("mixed-").unwrap_or(shape);
     let widths = match shape {
         "hot" => vec![rows / 10; 10],
         "tail" => {
@@ -315,12 +319,23 @@ fn distribution(rows: usize, shape: &str) {
     assert_eq!(widths.iter().sum::<usize>(), rows);
     let header = "keyink-personal-v1\t1\n";
     let mut body = String::from(header);
-    let mut serial = 0;
+    let mut serial = 0_usize;
     for (index, count) in widths.iter().enumerate() {
         let key = code(index);
-        for _ in 0..*count {
-            writeln!(body, "A\t{key}\t词{serial:05}").unwrap();
-            serial += 1;
+        let mut counts = [0; 3];
+        for i in serial..serial + count {
+            let slot = match (mixed, i % 5) {
+                (true, 3) => 1,
+                (true, 4) => 2,
+                _ => 0,
+            };
+            counts[slot] += 1;
+        }
+        for (tag, amount) in ['A', 'P', 'H'].into_iter().zip(counts) {
+            for _ in 0..amount {
+                writeln!(body, "{tag}\t{key}\t词{serial:05}").unwrap();
+                serial += 1;
+            }
         }
     }
     assert_eq!(serial, rows);
@@ -328,14 +343,27 @@ fn distribution(rows: usize, shape: &str) {
     let hash = Sha256::digest(body.as_bytes());
     let document = format!("{hash:x}\n{body}");
     let parsed = Revision::parse(document.as_bytes()).unwrap();
+    let mut totals = [0; 3];
     let mut rules = parsed.data().rules();
     for (index, count) in widths.into_iter().enumerate() {
         let key = code(index);
         for _ in 0..count {
-            assert!(rules.next().unwrap().0 == key);
+            let (actual, _, edit) = rules.next().unwrap();
+            assert!(actual == key);
+            match edit {
+                Edit::Add => totals[0] += 1,
+                Edit::Pin => totals[1] += 1,
+                Edit::Hide => totals[2] += 1,
+                _ => unreachable!(),
+            }
         }
     }
     assert!(rules.next().is_none());
+    let expected = match mixed {
+        true => [rows * 3 / 5, rows / 5, rows / 5],
+        false => [rows, 0, 0],
+    };
+    assert_eq!(totals, expected);
     assert!(parsed.export().unwrap() == document.as_bytes());
     write_new("1", &document);
 }
@@ -350,7 +378,7 @@ fn main() {
     assert!(matches!(rows, 1000 | 10000 | 100000));
     match std::env::args().nth(1).as_deref() {
         #[cfg(feature = "overlay-trial")]
-        Some(mode @ ("K0" | "K1" | "K2" | "K3" | "M1")) => parser(rows, mode),
+        Some(mode @ ("K0" | "K1" | "K2" | "K3" | "M1" | "N1")) => parser(rows, mode),
         #[cfg(feature = "overlay-trial")]
         Some("distribution") => distribution(rows, &std::env::args().nth(3).unwrap()),
         Some("seed") => seed(rows / 10),
