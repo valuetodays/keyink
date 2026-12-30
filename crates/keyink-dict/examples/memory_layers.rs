@@ -295,12 +295,69 @@ fn parser(rows: usize, mode: &str) {
 }
 
 #[cfg(feature = "overlay-trial")]
+fn ratio_widths(rows: usize, shape: &str) -> Vec<usize> {
+    assert_eq!(rows, 100_000);
+    let (layout, value) = shape.split_once('-').unwrap();
+    let percent = value.parse::<usize>().unwrap();
+    assert!(matches!(percent, 0 | 1 | 5 | 10 | 20 | 30 | 50 | 70 | 90));
+    let extra = rows / 100 * percent;
+    let distinct = rows - extra;
+    let stride = match layout {
+        "spread" => 1,
+        "cluster" => 10,
+        _ => unreachable!(),
+    };
+    let targets = distinct / stride;
+    let mut widths = vec![1; distinct];
+    let mut carry = 0;
+    for width in widths.iter_mut().step_by(stride) {
+        carry += extra;
+        *width += carry / targets;
+        carry %= targets;
+    }
+    assert_eq!(carry, 0);
+    assert_eq!(widths.len() * 100, rows * (100 - percent));
+    assert_eq!(widths.iter().sum::<usize>(), rows);
+    for (index, width) in widths.iter().enumerate() {
+        if index % stride == 0 {
+            assert!((extra / targets..=extra.div_ceil(targets)).contains(&(width - 1)));
+        } else {
+            assert_eq!(*width, 1);
+        }
+    }
+    widths
+}
+
+#[cfg(all(test, feature = "overlay-trial"))]
+#[test]
+fn reuse_counts_match_opportunities() {
+    for percent in [0, 1, 5, 10, 20, 30, 50, 70, 90] {
+        let spread = ratio_widths(100_000, &format!("spread-{percent}"));
+        let cluster = ratio_widths(100_000, &format!("cluster-{percent}"));
+        for widths in [&spread, &cluster] {
+            let repeats: usize = widths.iter().map(|count| count - 1).sum();
+            assert_eq!(repeats, percent * 1000);
+        }
+        if percent == 0 {
+            assert_eq!(spread, cluster);
+        }
+        if percent == 90 {
+            assert!(spread.iter().all(|&count| count == 10));
+            assert_eq!(cluster.iter().filter(|&&count| count == 91).count(), 1000);
+        }
+    }
+}
+
+#[cfg(feature = "overlay-trial")]
 fn distribution(rows: usize, shape: &str) {
     use keyink_dict::compiler::personal::Edit;
 
     let mixed = shape.starts_with("mixed-");
     let shape = shape.strip_prefix("mixed-").unwrap_or(shape);
     let widths = match shape {
+        name if name.starts_with("spread-") || name.starts_with("cluster-") => {
+            ratio_widths(rows, name)
+        }
         "hot" => vec![rows / 10; 10],
         "tail" => {
             let unit = rows / 1000;

@@ -1,5 +1,5 @@
 # P05.12H. One blocked child per trial, no registration or real dictionaries.
-param([switch]$Compare, [switch]$Lifetime, [switch]$Parser, [switch]$Distribution, [switch]$Contiguous, [ValidateSet('added','mixed')][string]$Buffered)
+param([switch]$Compare, [switch]$Lifetime, [switch]$Parser, [switch]$Distribution, [switch]$Contiguous, [ValidateSet('added','mixed')][string]$Buffered, [ValidateSet('spread','cluster')][string]$Ratio)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -10,7 +10,10 @@ if ($Distribution) {
 if ($Buffered) {
     $estimate = '300-600'
 }
-Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser distribution=$Distribution contiguous=$Contiguous buffered=$Buffered expected_seconds=$estimate"
+if ($Ratio) {
+    $estimate = '240-600'
+}
+Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser distribution=$Distribution contiguous=$Contiguous buffered=$Buffered ratio=$Ratio expected_seconds=$estimate"
 $stages = ('warm baseline base_read base_rows base_index base_only extra_read package extra_index lower ' +
     'read parsed overlay retained one batch single read parsed overlay retained new_only released settled').Split(' ')
 function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder, [string]$Shape = '') {
@@ -117,17 +120,32 @@ try {
         $series = "N-$Buffered"
         $requiredProcesses = 126
     }
+    $sizes = 1000,10000,100000
+    $shapes = '1','2','5','10','20','hot','tail'
+    $rounds = 1,2
+    if ($Ratio) {
+        if (!$Buffered) {
+            throw 'tag selection required'
+        }
+        $series = "O-$Buffered"
+        $sizes = @(100000)
+        $shapes = foreach ($percent in 0,1,5,10,20,30,50,70,90) {
+            "$Ratio-$percent"
+        }
+        $rounds = 1,2,3
+        $requiredProcesses = 81
+    }
     $measured = 0
-    foreach ($rows in 1000,10000,100000) {
+    foreach ($rows in $sizes) {
         if ($Distribution) {
             if ($Parser -or $Lifetime -or $Compare) {
                 throw 'conflicting trials'
             }
-            foreach ($shape in '1','2','5','10','20','hot','tail') {
+            foreach ($shape in $shapes) {
                 $folder = [IO.Directory]::CreateTempSubdirectory('keyink-distribution-').FullName
                 try {
                     Invoke-LayerChild distribution $rows 0 $folder $shape
-                    foreach ($round in 1,2) {
+                    foreach ($round in $rounds) {
                         $order = if ($round -eq 1) {
                             'K1',$candidate
                         } else {
@@ -138,6 +156,14 @@ try {
                                 'K1','M1','N1'
                             } else {
                                 'N1','M1','K1'
+                            }
+                        }
+                        if ($Ratio) {
+                            $order = switch ($round) {
+                                1 { 'K1','M1','N1' }
+                                2 { 'M1','N1','K1' }
+                                3 { 'N1','K1','M1' }
+                                default { throw 'order' }
                             }
                         }
                         foreach ($variant in $order) {
