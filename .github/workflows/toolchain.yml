@@ -65,3 +65,11 @@ jobs:
       - name: Replay isolated dictionary layers
         shell: pwsh
         run: ./scripts/test-memory-layers.ps1
+      - name: Check ownership trial and compare both orders
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p keyink-dict --features overlay-trial --all-targets -- -D warnings
+          cargo test --locked --release -p keyink-dict --features overlay-trial --lib consumed_pages_match_borrowed_pages
+          cargo build --locked --release -p keyink-dict --features overlay-trial --example memory_layers
+          pwsh -NoProfile -File scripts/test-memory-layers.ps1 -Compare
