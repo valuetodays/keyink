@@ -1,5 +1,5 @@
 # P05.12H. One blocked child per trial, no registration or real dictionaries.
-param([switch]$Compare, [switch]$Lifetime, [switch]$Parser, [switch]$Distribution, [switch]$Contiguous)
+param([switch]$Compare, [switch]$Lifetime, [switch]$Parser, [switch]$Distribution, [switch]$Contiguous, [ValidateSet('added','mixed')][string]$Buffered)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -7,7 +7,10 @@ $estimate = '30-180'
 if ($Distribution) {
     $estimate = '240-540'
 }
-Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser distribution=$Distribution contiguous=$Contiguous expected_seconds=$estimate"
+if ($Buffered) {
+    $estimate = '300-600'
+}
+Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser distribution=$Distribution contiguous=$Contiguous buffered=$Buffered expected_seconds=$estimate"
 $stages = ('warm baseline base_read base_rows base_index base_only extra_read package extra_index lower ' +
     'read parsed overlay retained one batch single read parsed overlay retained new_only released settled').Split(' ')
 function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder, [string]$Shape = '') {
@@ -17,7 +20,11 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
     $info.WorkingDirectory = $Folder
     $info.Arguments = "$Mode $Rows"
     if ($Mode -eq 'distribution') {
-        $info.Arguments = "$Mode $Rows $Shape"
+        if ($Buffered -eq 'mixed') {
+            $info.Arguments = "$Mode $Rows mixed-$Shape"
+        } else {
+            $info.Arguments = "$Mode $Rows $Shape"
+        }
     }
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
@@ -32,7 +39,7 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
             $i = 0
             $sequence = $stages
             $required = 24
-            if ($Mode -in 'K0','K1','K2','K3','M1') {
+            if ($Mode -in 'K0','K1','K2','K3','M1','N1') {
                 $sequence = 'warm input first released timing settled'.Split(' ')
                 $required = 6
             }
@@ -59,7 +66,7 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
                     'early' { 'JB' }
                     'copy' { 'JC' }
                     'consume' { 'IB' }
-                    { $_ -in 'K0','K1','K2','K3','M1' } { $Mode }
+                    { $_ -in 'K0','K1','K2','K3','M1','N1' } { $Mode }
                     default { throw 'mode' }
                 }
                 if ($Distribution) {
@@ -102,6 +109,14 @@ try {
         $series = 'M'
         $candidate = 'M1'
     }
+    $requiredProcesses = 84
+    if ($Buffered) {
+        if (!$Distribution -or $Contiguous) {
+            throw 'invalid buffered options'
+        }
+        $series = "N-$Buffered"
+        $requiredProcesses = 126
+    }
     $measured = 0
     foreach ($rows in 1000,10000,100000) {
         if ($Distribution) {
@@ -117,6 +132,13 @@ try {
                             'K1',$candidate
                         } else {
                             $candidate,'K1'
+                        }
+                        if ($Buffered) {
+                            $order = if ($round -eq 1) {
+                                'K1','M1','N1'
+                            } else {
+                                'N1','M1','K1'
+                            }
                         }
                         foreach ($variant in $order) {
                             Invoke-LayerChild $variant $rows $round $folder $shape
@@ -164,7 +186,7 @@ try {
             [IO.Directory]::Delete($folder, $true)
         }
     }
-    if ($Distribution -and $measured -ne 84) {
+    if ($Distribution -and $measured -ne $requiredProcesses) {
         throw 'matrix'
     }
     $success = $true
