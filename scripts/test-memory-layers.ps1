@@ -1,9 +1,9 @@
 # P05.12H. One blocked child per trial, no registration or real dictionaries.
-param([switch]$Compare, [switch]$Lifetime)
+param([switch]$Compare, [switch]$Lifetime, [switch]$Parser)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
-Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime expected_seconds=30-180"
+Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser expected_seconds=30-180"
 $stages = ('warm baseline base_read base_rows base_index base_only extra_read package extra_index lower ' +
     'read parsed overlay retained one batch single read parsed overlay retained new_only released settled').Split(' ')
 function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder) {
@@ -25,6 +25,10 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
             $i = 0
             $sequence = $stages
             $required = 24
+            if ($Mode -in 'K0','K1','K2','K3') {
+                $sequence = 'warm input first released timing settled'.Split(' ')
+                $required = 6
+            }
             if ($Mode -in 'hold','early') {
                 $sequence = 'warm baseline read rows decision body encoded checked strings payload released settled'.Split(' ')
                 $required = 12
@@ -48,6 +52,7 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
                     'early' { 'JB' }
                     'copy' { 'JC' }
                     'consume' { 'IB' }
+                    { $_ -in 'K0','K1','K2','K3' } { $Mode }
                     default { throw 'mode' }
                 }
                 Write-Host "$label $Rows $Round $i $($lineTask.Result) $commit $ws $peak"
@@ -79,10 +84,17 @@ try {
         $folder = [IO.Directory]::CreateTempSubdirectory('keyink-layers-').FullName
         try {
             Invoke-LayerChild seed $rows 0 $folder
-            if ($Lifetime -and $Compare) {
+            if (($Lifetime -and $Compare) -or ($Parser -and ($Lifetime -or $Compare))) {
                 throw 'conflicting trials'
             }
-            if ($Lifetime) {
+            if ($Parser) {
+                foreach ($variant in 'K0','K1','K2','K3') {
+                    Invoke-LayerChild $variant $rows 1 $folder
+                }
+                foreach ($variant in 'K3','K2','K1','K0') {
+                    Invoke-LayerChild $variant $rows 2 $folder
+                }
+            } elseif ($Lifetime) {
                 Invoke-LayerChild hold $rows 1 $folder
                 Invoke-LayerChild early $rows 1 $folder
                 Invoke-LayerChild early $rows 2 $folder
