@@ -14,3 +14,6 @@ toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 
 [lints]
 workspace = true
+
+[features]
+overlay-trial = []

@@ -1,8 +1,9 @@
 # P05.12H. One blocked child per trial, no registration or real dictionaries.
+param([switch]$Compare)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
-Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) expected_seconds=40-120"
+Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare expected_seconds=30-120"
 $stages = ('warm baseline base_read base_rows base_index base_only extra_read package extra_index lower ' +
     'read parsed overlay retained one batch single read parsed overlay retained new_only released settled').Split(' ')
 function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder) {
@@ -20,7 +21,7 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
         if (!$started) {
             throw 'start'
         }
-        if ($Mode -eq 'measure') {
+        if ($Mode -ne 'seed') {
             $i = 0
             foreach ($stage in $stages) {
                 $lineTask = $child.StandardOutput.ReadLineAsync()
@@ -34,7 +35,13 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
                 if ($commit -le 0 -or $ws -le 0 -or $peak -lt $ws) {
                     throw 'counters'
                 }
-                Write-Host "H $Rows $Round $i $($lineTask.Result) $commit $ws $peak"
+                $label = switch ($Mode) {
+                    'measure' { 'H' }
+                    'borrow' { 'IA' }
+                    'consume' { 'IB' }
+                    default { throw 'mode' }
+                }
+                Write-Host "$label $Rows $Round $i $($lineTask.Result) $commit $ws $peak"
                 $child.StandardInput.WriteLine('ok')
                 $child.StandardInput.Flush()
                 $i++
@@ -63,8 +70,15 @@ try {
         $folder = [IO.Directory]::CreateTempSubdirectory('keyink-layers-').FullName
         try {
             Invoke-LayerChild seed $rows 0 $folder
-            foreach ($round in 1,2) {
-                Invoke-LayerChild measure $rows $round $folder
+            if ($Compare) {
+                Invoke-LayerChild borrow $rows 1 $folder
+                Invoke-LayerChild consume $rows 1 $folder
+                Invoke-LayerChild consume $rows 2 $folder
+                Invoke-LayerChild borrow $rows 2 $folder
+            } else {
+                foreach ($round in 1,2) {
+                    Invoke-LayerChild measure $rows $round $folder
+                }
             }
         } finally {
             [IO.Directory]::Delete($folder, $true)
