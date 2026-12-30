@@ -8,13 +8,16 @@ impl Revision {
             // Borrow instead of moving the set so the caller owns it until return.
             "K0" => Self::parse_with(bytes, |line| seen.len() < ROW_LIMIT && seen.insert(line)),
             "K1" => Self::parse(bytes),
-            "K2" => Self::decode::<true, false, false>(bytes, move |line| {
+            "K2" => Self::decode::<true, false, false, false>(bytes, move |line| {
                 seen.len() < ROW_LIMIT && seen.insert(line)
             }),
-            "K3" => Self::decode::<false, true, false>(bytes, move |line| {
+            "K3" => Self::decode::<false, true, false, false>(bytes, move |line| {
                 seen.len() < ROW_LIMIT && seen.insert(line)
             }),
-            "M1" => Self::decode::<false, false, true>(bytes, move |line| {
+            "M1" => Self::decode::<false, false, true, false>(bytes, move |line| {
+                seen.len() < ROW_LIMIT && seen.insert(line)
+            }),
+            "N1" => Self::decode::<false, false, false, true>(bytes, move |line| {
                 seen.len() < ROW_LIMIT && seen.insert(line)
             }),
             _ => Err(Error::Invalid),
@@ -79,7 +82,8 @@ fn contiguous_pages_and_row_limit() {
     let flushes = buffered(&mut staged, lines.lines(), |_| true).unwrap();
     assert_eq!(flushes, 3);
     assert_eq!(staged.rules().count(), 6);
-    assert_eq!(buffered(&mut Personal::default(), "".lines(), |_| true), Ok(0));
+    let empty = buffered(&mut Personal::default(), std::iter::empty(), |_| true);
+    assert_eq!(empty, Ok(0));
     let mut body = format!("keyink-personal-v1\t1\n{lines}");
     for i in 6..ROW_LIMIT {
         writeln!(body, "A\taaaa\t{i}").unwrap();
