@@ -1,5 +1,5 @@
 # P05.12H. One blocked child per trial, no registration or real dictionaries.
-param([switch]$Compare, [switch]$Lifetime, [switch]$Parser, [switch]$Distribution)
+param([switch]$Compare, [switch]$Lifetime, [switch]$Parser, [switch]$Distribution, [switch]$Contiguous)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -7,7 +7,7 @@ $estimate = '30-180'
 if ($Distribution) {
     $estimate = '240-540'
 }
-Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser distribution=$Distribution expected_seconds=$estimate"
+Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser distribution=$Distribution contiguous=$Contiguous expected_seconds=$estimate"
 $stages = ('warm baseline base_read base_rows base_index base_only extra_read package extra_index lower ' +
     'read parsed overlay retained one batch single read parsed overlay retained new_only released settled').Split(' ')
 function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder, [string]$Shape = '') {
@@ -32,7 +32,7 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
             $i = 0
             $sequence = $stages
             $required = 24
-            if ($Mode -in 'K0','K1','K2','K3') {
+            if ($Mode -in 'K0','K1','K2','K3','M1') {
                 $sequence = 'warm input first released timing settled'.Split(' ')
                 $required = 6
             }
@@ -59,14 +59,14 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
                     'early' { 'JB' }
                     'copy' { 'JC' }
                     'consume' { 'IB' }
-                    { $_ -in 'K0','K1','K2','K3' } { $Mode }
+                    { $_ -in 'K0','K1','K2','K3','M1' } { $Mode }
                     default { throw 'mode' }
                 }
                 if ($Distribution) {
                     if ($stage -eq 'timing' -and ([long]$Matches[2] -le 0 -or [long]$Matches[3] -lt [long]$Matches[2])) {
                         throw 'timing'
                     }
-                    $label = "L $Shape $Mode"
+                    $label = "$series $Shape $Mode"
                 }
                 Write-Host "$label $Rows $Round $i $($lineTask.Result) $commit $ws $peak"
                 $child.StandardInput.WriteLine('ok')
@@ -93,6 +93,15 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
 $success = $false
 try {
     $binary = (Resolve-Path (Join-Path $PSScriptRoot '../target/release/examples/memory_layers.exe')).Path
+    $series = 'L'
+    $candidate = 'K2'
+    if ($Contiguous) {
+        if (!$Distribution) {
+            throw 'distribution required'
+        }
+        $series = 'M'
+        $candidate = 'M1'
+    }
     $measured = 0
     foreach ($rows in 1000,10000,100000) {
         if ($Distribution) {
@@ -105,9 +114,9 @@ try {
                     Invoke-LayerChild distribution $rows 0 $folder $shape
                     foreach ($round in 1,2) {
                         $order = if ($round -eq 1) {
-                            'K1','K2'
+                            'K1',$candidate
                         } else {
-                            'K2','K1'
+                            $candidate,'K1'
                         }
                         foreach ($variant in $order) {
                             Invoke-LayerChild $variant $rows $round $folder $shape
