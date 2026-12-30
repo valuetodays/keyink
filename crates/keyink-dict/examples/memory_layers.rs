@@ -263,6 +263,37 @@ fn lifetime(rows: usize, early: bool) {
     assert!(Revision::trial_parse(&bytes, early, |_, _, _| {}).is_err());
 }
 
+#[cfg(feature = "overlay-trial")]
+fn parser(rows: usize, mode: &str) {
+    let mut probe = Probe(Instant::now(), String::new());
+    probe.point("warm", 0, 0);
+    let bytes = fs::read("1").unwrap();
+    probe.point("input", bytes.len(), bytes.capacity());
+    let first = Revision::parser_trial(&bytes, mode).unwrap();
+    probe.point("first", rows, 0);
+    assert_eq!(first.number(), 1);
+    assert_eq!(first.data().rules().count(), rows);
+    drop(first);
+    probe.point("released", 0, 0);
+    let mut times = Vec::with_capacity(20);
+    for step in 0..22 {
+        let start = Instant::now();
+        let parsed = Revision::parser_trial(&bytes, mode).unwrap();
+        let elapsed = start.elapsed().as_nanos();
+        assert_eq!(parsed.number(), 1);
+        assert_eq!(parsed.data().rules().count(), rows);
+        assert!(parsed.export().unwrap() == bytes);
+        if step >= 2 {
+            times.push(usize::try_from(elapsed).unwrap());
+        }
+    }
+    assert_eq!(times.len(), 20);
+    times.sort_unstable();
+    probe.point("timing", times[9], times[18]);
+    std::thread::sleep(Duration::from_secs(2));
+    probe.point("settled", 0, 0);
+}
+
 fn main() {
     std::panic::set_hook(Box::new(|info| {
         if let Some(loc) = info.location() {
@@ -272,6 +303,8 @@ fn main() {
     let rows: usize = std::env::args().nth(2).unwrap().parse().unwrap();
     assert!(matches!(rows, 1000 | 10000 | 100000));
     match std::env::args().nth(1).as_deref() {
+        #[cfg(feature = "overlay-trial")]
+        Some(mode @ ("K0" | "K1" | "K2" | "K3")) => parser(rows, mode),
         Some("seed") => seed(rows / 10),
         Some("measure") => replay(rows / 10, "measure".into()),
         #[cfg(feature = "overlay-trial")]

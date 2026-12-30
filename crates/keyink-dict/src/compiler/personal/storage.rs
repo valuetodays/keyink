@@ -44,13 +44,25 @@ fn append_rule(body: &mut String, tag: char, code: &str, text: &str) {
     body.push('\n');
 }
 
+#[cfg(any(test, feature = "overlay-trial"))]
 fn insert_rule(data: &mut Personal, line: &str) -> Result<(), Error> {
+    insert::<false>(data, line)
+}
+
+fn insert<const REUSE: bool>(data: &mut Personal, line: &str) -> Result<(), Error> {
     let (tag, rest) = line.split_once('\t').ok_or(Error::Invalid)?;
     let (code, text) = rest.split_once('\t').ok_or(Error::Invalid)?;
     if !ordinary(code) || !clean(text) {
         return Err(Error::Invalid);
     }
-    let page = data.pages.entry(code.to_owned()).or_default();
+    let page = if REUSE {
+        match data.pages.get_mut(code) {
+            Some(page) => page,
+            None => data.pages.entry(code.to_owned()).or_default(),
+        }
+    } else {
+        data.pages.entry(code.to_owned()).or_default()
+    };
     match tag {
         "A" => page.added.push(text.to_owned()),
         "P" => {
@@ -83,7 +95,14 @@ impl Revision {
     }
 
     pub fn export(&self) -> Result<Vec<u8>, Error> {
+        self.encode(0)
+    }
+
+    fn encode(&self, expected: usize) -> Result<Vec<u8>, Error> {
         let mut body = format!("keyink-personal-v1\t{}\n", self.number);
+        if expected > body.capacity() {
+            body.reserve_exact(expected - body.len());
+        }
         let mut count = 0;
         for (code, page) in &self.data.pages {
             let added = page.added.iter().map(|s| ('A', s));
@@ -111,6 +130,13 @@ impl Revision {
 
     fn parse_with<'a>(
         bytes: &'a [u8],
+        accept_row: impl FnMut(&'a str) -> bool,
+    ) -> Result<Self, Error> {
+        Self::decode::<false, false>(bytes, accept_row)
+    }
+
+    fn decode<'a, const REUSE: bool, const RESERVE: bool>(
+        bytes: &'a [u8],
         mut accept: impl FnMut(&'a str) -> bool,
     ) -> Result<Self, Error> {
         if bytes.len() > DATA_LIMIT {
@@ -136,12 +162,18 @@ impl Revision {
             if number == 0 || !accept(line) {
                 return Err(Error::Invalid);
             }
-            insert_rule(&mut data, line)?;
+            insert::<REUSE>(&mut data, line)?;
         }
         #[cfg(test)]
         parse_trial::mark("rows");
+        // Release the captured duplicate set before allocating the canonical document.
+        drop(accept);
         let revision = Self { number, data };
-        if revision.export()? != bytes {
+        let expected = match RESERVE {
+            true => body.len(),
+            false => 0,
+        };
+        if revision.encode(expected)? != bytes {
             return Err(Error::Invalid);
         }
         #[cfg(test)]
@@ -471,6 +503,8 @@ mod tests;
 
 #[cfg(feature = "overlay-trial")]
 mod lifetime;
+#[cfg(feature = "overlay-trial")]
+mod parser_trial;
 
 #[cfg(feature = "overlay-trial")]
 mod ownership {
