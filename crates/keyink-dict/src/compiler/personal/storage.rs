@@ -50,11 +50,7 @@ fn insert_rule(data: &mut Personal, line: &str) -> Result<(), Error> {
 }
 
 fn insert<const REUSE: bool>(data: &mut Personal, line: &str) -> Result<(), Error> {
-    let (tag, rest) = line.split_once('\t').ok_or(Error::Invalid)?;
-    let (code, text) = rest.split_once('\t').ok_or(Error::Invalid)?;
-    if !ordinary(code) || !clean(text) {
-        return Err(Error::Invalid);
-    }
+    let (code, tag, text) = fields(line)?;
     let page = if REUSE {
         match data.pages.get_mut(code) {
             Some(page) => page,
@@ -63,6 +59,19 @@ fn insert<const REUSE: bool>(data: &mut Personal, line: &str) -> Result<(), Erro
     } else {
         data.pages.entry(code.to_owned()).or_default()
     };
+    apply_rule(page, tag, text)
+}
+
+fn fields(line: &str) -> Result<(&str, &str, &str), Error> {
+    let (tag, rest) = line.split_once('\t').ok_or(Error::Invalid)?;
+    let (code, text) = rest.split_once('\t').ok_or(Error::Invalid)?;
+    if !ordinary(code) || !clean(text) {
+        return Err(Error::Invalid);
+    }
+    Ok((code, tag, text))
+}
+
+fn apply_rule(page: &mut super::Page, tag: &str, text: &str) -> Result<(), Error> {
     match tag {
         "A" => page.added.push(text.to_owned()),
         "P" => {
@@ -74,6 +83,34 @@ fn insert<const REUSE: bool>(data: &mut Personal, line: &str) -> Result<(), Erro
         _ => return Err(Error::Invalid),
     }
     Ok(())
+}
+
+fn grouped<'a>(
+    data: &mut Personal,
+    lines: impl Iterator<Item = &'a str>,
+    mut accept: impl FnMut(&'a str) -> bool,
+) -> Result<usize, Error> {
+    let mut rows = lines
+        .map(|line| {
+            if !accept(line) {
+                return Err(Error::Invalid);
+            }
+            fields(line)
+        })
+        .peekable();
+    let mut visits = 0;
+    while let Some(row) = rows.next() {
+        let (code, tag, text) = row?;
+        let page = data.pages.entry(code.to_owned()).or_default();
+        visits += 1;
+        apply_rule(page, tag, text)?;
+        // An invalid lookahead stays pending and fails the next outer iteration.
+        while let Some(next) = rows.next_if(|r| matches!(r, Ok((key, _, _)) if *key == code)) {
+            let (_, tag, text) = next?;
+            apply_rule(page, tag, text)?;
+        }
+    }
+    Ok(visits)
 }
 
 impl Revision {
@@ -132,10 +169,10 @@ impl Revision {
         bytes: &'a [u8],
         accept_row: impl FnMut(&'a str) -> bool,
     ) -> Result<Self, Error> {
-        Self::decode::<false, false>(bytes, accept_row)
+        Self::decode::<false, false, false>(bytes, accept_row)
     }
 
-    fn decode<'a, const REUSE: bool, const RESERVE: bool>(
+    fn decode<'a, const REUSE: bool, const RESERVE: bool, const GROUPED: bool>(
         bytes: &'a [u8],
         mut accept: impl FnMut(&'a str) -> bool,
     ) -> Result<Self, Error> {
@@ -158,11 +195,15 @@ impl Revision {
             .and_then(|s| s.parse::<u64>().ok())
             .ok_or(Error::Invalid)?;
         let mut data = Personal::default();
-        for line in lines {
-            if number == 0 || !accept(line) {
-                return Err(Error::Invalid);
+        if GROUPED {
+            grouped(&mut data, lines, |line| number != 0 && accept(line))?;
+        } else {
+            for line in lines {
+                if number == 0 || !accept(line) {
+                    return Err(Error::Invalid);
+                }
+                insert::<REUSE>(&mut data, line)?;
             }
-            insert::<REUSE>(&mut data, line)?;
         }
         #[cfg(test)]
         parse_trial::mark("rows");
