@@ -1,17 +1,24 @@
 # P05.12H. One blocked child per trial, no registration or real dictionaries.
-param([switch]$Compare, [switch]$Lifetime, [switch]$Parser)
+param([switch]$Compare, [switch]$Lifetime, [switch]$Parser, [switch]$Distribution)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
-Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser expected_seconds=30-180"
+$estimate = '30-180'
+if ($Distribution) {
+    $estimate = '240-540'
+}
+Write-Host "layers start=$([DateTimeOffset]::UtcNow.ToString('o')) compare=$Compare lifetime=$Lifetime parser=$Parser distribution=$Distribution expected_seconds=$estimate"
 $stages = ('warm baseline base_read base_rows base_index base_only extra_read package extra_index lower ' +
     'read parsed overlay retained one batch single read parsed overlay retained new_only released settled').Split(' ')
-function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder) {
+function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Folder, [string]$Shape = '') {
     $child = [Diagnostics.Process]::new()
     $info = $child.StartInfo
     $info.FileName = $binary
     $info.WorkingDirectory = $Folder
     $info.Arguments = "$Mode $Rows"
+    if ($Mode -eq 'distribution') {
+        $info.Arguments = "$Mode $Rows $Shape"
+    }
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
@@ -21,7 +28,7 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
         if (!$started) {
             throw 'start'
         }
-        if ($Mode -ne 'seed') {
+        if ($Mode -notin 'seed','distribution') {
             $i = 0
             $sequence = $stages
             $required = 24
@@ -55,6 +62,12 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
                     { $_ -in 'K0','K1','K2','K3' } { $Mode }
                     default { throw 'mode' }
                 }
+                if ($Distribution) {
+                    if ($stage -eq 'timing' -and ([long]$Matches[2] -le 0 -or [long]$Matches[3] -lt [long]$Matches[2])) {
+                        throw 'timing'
+                    }
+                    $label = "L $Shape $Mode"
+                }
                 Write-Host "$label $Rows $Round $i $($lineTask.Result) $commit $ws $peak"
                 $child.StandardInput.WriteLine('ok')
                 $child.StandardInput.Flush()
@@ -80,7 +93,33 @@ function Invoke-LayerChild([string]$Mode, [int]$Rows, [int]$Round, [string]$Fold
 $success = $false
 try {
     $binary = (Resolve-Path (Join-Path $PSScriptRoot '../target/release/examples/memory_layers.exe')).Path
+    $measured = 0
     foreach ($rows in 1000,10000,100000) {
+        if ($Distribution) {
+            if ($Parser -or $Lifetime -or $Compare) {
+                throw 'conflicting trials'
+            }
+            foreach ($shape in '1','2','5','10','20','hot','tail') {
+                $folder = [IO.Directory]::CreateTempSubdirectory('keyink-distribution-').FullName
+                try {
+                    Invoke-LayerChild distribution $rows 0 $folder $shape
+                    foreach ($round in 1,2) {
+                        $order = if ($round -eq 1) {
+                            'K1','K2'
+                        } else {
+                            'K2','K1'
+                        }
+                        foreach ($variant in $order) {
+                            Invoke-LayerChild $variant $rows $round $folder $shape
+                            $measured++
+                        }
+                    }
+                } finally {
+                    [IO.Directory]::Delete($folder, $true)
+                }
+            }
+            continue
+        }
         $folder = [IO.Directory]::CreateTempSubdirectory('keyink-layers-').FullName
         try {
             Invoke-LayerChild seed $rows 0 $folder
@@ -115,6 +154,9 @@ try {
         } finally {
             [IO.Directory]::Delete($folder, $true)
         }
+    }
+    if ($Distribution -and $measured -ne 84) {
+        throw 'matrix'
     }
     $success = $true
 } catch {
