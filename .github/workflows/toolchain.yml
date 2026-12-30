@@ -79,3 +79,9 @@ jobs:
           set -euo pipefail
           cargo test --locked --release -p keyink-dict --features overlay-trial --lib lifetime_rejects_invalid_v1
           pwsh -NoProfile -File scripts/test-memory-layers.ps1 -Lifetime
+      - name: Check v1 compatibility and official parser memory
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p keyink-dict --features overlay-trial --lib parser_controls_keep_v1_contract
+          pwsh -NoProfile -File scripts/test-memory-layers.ps1 -Parser
