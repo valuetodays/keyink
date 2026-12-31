@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split, [switch]$Resources, [switch]$Sample)
+param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split, [switch]$Resources, [switch]$Sample, [switch]$Extended)
 $ErrorActionPreference = 'Stop'
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $hz = [Diagnostics.Stopwatch]::Frequency
@@ -17,6 +17,16 @@ if ($Resources) {
         throw 'Invalid resource protocol'
     }
     . (Join-Path $PSScriptRoot 'resource-points.ps1')
+}
+$steps = 13
+$quiet = @(1, 3, 6, 9, 13)
+if ($Extended) {
+    if ($Split -or $Resources -or -not $Sample -or $Workers -notin 1, 8 -or $Rows -ne 100000) {
+        throw 'Invalid extended run'
+    }
+    . (Join-Path $PSScriptRoot 'resource-points.ps1')
+    $steps = 73
+    $quiet = @(1, 3, 6, 9, 19, 29, 39, 49, 59, 69, 73)
 }
 function Start-TrialHost {
     $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
@@ -125,7 +135,7 @@ try {
         }
         $counts[$proc.Id] = 1
     }
-    if ($Resources) {
+    if ($Resources -or $Extended) {
         Measure-QuietWindow $children ready 0
     }
     $times = [Collections.Generic.List[long]]::new()
@@ -134,12 +144,15 @@ try {
     $peak = -1
     $total = 0
     $overlap = 0
-    foreach ($step in 1..13) {
-        if ($step -eq 10 -and $Workers -gt 1) {
+    foreach ($step in 1..$steps) {
+        if ($step -eq ($steps - 3) -and $Workers -gt 1) {
             $active--
             Stop-TrialHost $children[$active]
         }
         $participants = $children[0..($active - 1)]
+        if ($Extended) {
+            $initial = Read-ResourcePoint $participants
+        }
         $mode = 'live'
         if ($step -in 2, 6, 10) {
             $mode = 'hold'
@@ -259,11 +272,11 @@ try {
                 $id++
             }
         }
-        if ($Resources) {
+        if ($Resources -or $Extended) {
             if ($Sample) {
                 Write-ResourceDelta $participants active $step $initial
             }
-            if ($step -in 1, 3, 6, 9, 13) {
+            if ($step -in $quiet) {
                 Measure-QuietWindow $participants idle $step
             }
         }
@@ -280,7 +293,10 @@ try {
     foreach ($proc in $participants) {
         Stop-TrialHost $proc
     }
-    if ($times.Count -ne 12 -or $published -ne 13) {
+    if ($Extended -and $metrics.points -ne 85) {
+        throw 'Extended resource samples missing'
+    }
+    if ($times.Count -ne ($steps - 1) -or $published -ne $steps) {
         throw 'Incomplete stream matrix'
     }
     if ($Resources) {
@@ -293,7 +309,9 @@ try {
         }
     }
     $times.Sort()
-    Write-Host "RESULT hosts=$Workers rows=$Rows rounds=$total window=$overlap n=12 us_p50=$($times[5]) p95=$($times[11]) p99=$($times[11]) max=$peak step=$at retries=$($retries[5]+$retries[32]+$retries[33])"
+    $median = $times.Count / 2 - 1
+    $upper = [int][Math]::Ceiling($times.Count * 0.95) - 1
+    Write-Host "RESULT hosts=$Workers rows=$Rows rounds=$total window=$overlap n=$($times.Count) us_p50=$($times[$median]) p95=$($times[$upper]) p99=$($times[-1]) max=$peak step=$at retries=$($retries[5]+$retries[32]+$retries[33])"
     $ok = $true
 } finally {
     foreach ($proc in $children) {
