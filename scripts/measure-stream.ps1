@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split)
+param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split, [switch]$Resources, [switch]$Sample)
 $ErrorActionPreference = 'Stop'
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $hz = [Diagnostics.Stopwatch]::Frequency
@@ -10,7 +10,14 @@ $children = @()
 $ok = $false
 $published = 0
 $retries = @{ 5 = 0; 32 = 0; 33 = 0 }
-Write-Host "STREAM start=$([DateTimeOffset]::UtcNow.ToString('o')) hosts=$Workers rows=$Rows hz=$hz expected_s=5-90"
+Write-Host "STREAM start=$([DateTimeOffset]::UtcNow.ToString('o')) hosts=$Workers rows=$Rows hz=$hz expected_s=5-180"
+$metrics = @{ points = 0; peaks = 0 }
+if ($Resources) {
+    if (-not $Split -or $Rows -ne 100000 -or $Workers -notin 1, 8) {
+        throw 'Invalid resource protocol'
+    }
+    . (Join-Path $PSScriptRoot 'resource-points.ps1')
+}
 function Start-TrialHost {
     $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
     $info.UseShellExecute = $false
@@ -20,9 +27,16 @@ function Start-TrialHost {
     $info.Environment['KEYINK_TRIAL_DLL'] = $path
     $info.Environment['LOCALAPPDATA'] = $isolated
     $info.Environment['KEYINK_STREAM_SPLIT'] = [string][int]$Split.IsPresent
+    $info.Environment['KEYINK_RESOURCE'] = [string][int]$Resources.IsPresent
     $child = @'
 $ErrorActionPreference = 'Stop'
 Add-Type -Path ./ProbeCheck.cs
+if ($env:KEYINK_RESOURCE -eq '1') {
+    [Console]::WriteLine('cold')
+    if ([Console]::ReadLine() -cne 'activate') {
+        throw 'Missing activation'
+    }
+}
 [ProbeCheck]::RunStream($env:KEYINK_TRIAL_DLL)
 '@
     foreach ($arg in '-STA', '-NoProfile', '-NonInteractive', '-Command', $child) {
@@ -40,7 +54,11 @@ function Read-Checkpoint($proc) {
 }
 function Read-Peak($proc, $phase, [long[]]$stats) {
     $line = Read-Checkpoint $proc
-    if ($line -notmatch '^\d+( \d+){13}$') {
+    $pattern = '^\d+( \d+){13}$'
+    if ($Resources) {
+        $pattern = '^\d+( \d+){15}$'
+    }
+    if ($line -notmatch $pattern) {
         throw 'Invalid peak fields'
     }
     [long[]]$parts = $line.Split(' ')
@@ -52,6 +70,11 @@ function Read-Peak($proc, $phase, [long[]]$stats) {
         $stats[1] -gt $stats[2] -or $stats[2] -gt $stats[3] -or $stats[3] -gt $stats[4] -or
         $stats[5] -lt 1 -or $stats[5] -gt $stats[0]) {
         throw 'Peak accounting failed'
+    }
+    if ($Resources) {
+        $metrics.peaks++
+        Write-Host "CPUPEAK $Workers $active $step $mode $id $phase $hz $([int]$Sample.IsPresent) $($stats -join ' ') $line"
+        return
     }
     Write-Host "TAIL $Workers $active $step $mode $id $phase $hz $($stats -join ' ') $line"
 }
@@ -84,12 +107,26 @@ try {
     foreach ($n in 1..$Workers) {
         $children += Start-TrialHost
     }
+    if ($Resources) {
+        foreach ($proc in $children) {
+            if ((Read-Checkpoint $proc) -cne 'cold') {
+                throw 'Missing cold checkpoint'
+            }
+        }
+        Measure-QuietWindow $children cold 0
+        foreach ($proc in $children) {
+            $proc.StandardInput.WriteLine('activate')
+        }
+    }
     $counts = @{}
     foreach ($proc in $children) {
         if ((Read-Checkpoint $proc) -cne 'ready') {
             throw 'Stream start failed'
         }
         $counts[$proc.Id] = 1
+    }
+    if ($Resources) {
+        Measure-QuietWindow $children ready 0
     }
     $times = [Collections.Generic.List[long]]::new()
     $version = 0
@@ -109,6 +146,28 @@ try {
         }
         if ($step -eq 5) {
             $mode = 'bad'
+        }
+        if ($Resources) {
+            if ($Sample) {
+                $initial = Read-ResourcePoint $participants
+            }
+            foreach ($proc in $participants) {
+                $proc.StandardInput.WriteLine('before')
+            }
+            $id = 0
+            foreach ($proc in $participants) {
+                $control = Read-Checkpoint $proc
+                if ($control -notmatch '^10( \d+){6}$') {
+                    throw 'Malformed control'
+                }
+                [long[]]$baseline = $control.Split(' ')
+                $counts[$proc.Id] += 10
+                if ($baseline[6] -ne $counts[$proc.Id]) {
+                    throw 'Control count mismatch'
+                }
+                Read-Peak $proc 'before' $baseline[0..5]
+                $id++
+            }
         }
         $tail = "A`tqvlf`t墨迹`nA`tqvlf`t甲词`nH`tqvlf`t急转`n"
         if ($version % 2) {
@@ -200,6 +259,14 @@ try {
                 $id++
             }
         }
+        if ($Resources) {
+            if ($Sample) {
+                Write-ResourceDelta $participants active $step $initial
+            }
+            if ($step -in 1, 3, 6, 9, 13) {
+                Measure-QuietWindow $participants idle $step
+            }
+        }
         if ($mode -ne 'bad') {
             $us = [long](($latest - $start) * 1000000.0 / $hz)
             $times.Add($us)
@@ -215,6 +282,15 @@ try {
     }
     if ($times.Count -ne 12 -or $published -ne 13) {
         throw 'Incomplete stream matrix'
+    }
+    if ($Resources) {
+        $expected = 39
+        if ($Workers -eq 8) {
+            $expected = 300
+        }
+        if ($metrics.peaks -ne $expected -or $metrics.points -ne (20 * [int]$Sample.IsPresent)) {
+            throw 'Incomplete resource matrix'
+        }
     }
     $times.Sort()
     Write-Host "RESULT hosts=$Workers rows=$Rows rounds=$total window=$overlap n=12 us_p50=$($times[5]) p95=$($times[11]) p99=$($times[11]) max=$peak step=$at retries=$($retries[5]+$retries[32]+$retries[33])"
