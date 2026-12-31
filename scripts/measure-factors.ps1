@@ -8,6 +8,9 @@ function Stage-Revision([int]$number) {
     if ($number % 2 -eq 0) {
         $tail = "A`tqvlf`t键墨`nA`tqvlf`t乙词`nH`tqvlf`t急转`n"
     }
+    if ($Processors) {
+        $tail = "A`tqvlf`t词$number`nA`tqvlf`t次$number`nH`tqvlf`t急转`n"
+    }
     $body = "keyink-personal-v1`t$number`n" + $prefix + $tail
     $bytes = [Text.Encoding]::UTF8.GetBytes($body)
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
@@ -42,6 +45,10 @@ function Confirm-Response([string]$expected) {
     }
 }
 $step = 0
+if ($Processors) {
+    . (Join-Path $PSScriptRoot 'measure-readers.ps1')
+    return
+}
 Stage-Revision 1
 Publish-Revision
 Send-Command $Factor

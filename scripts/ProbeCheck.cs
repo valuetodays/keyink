@@ -927,7 +927,7 @@ public static class ProbeCheck {
         }
     }
 
-    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish, bool keyboard = false) {
+    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish, bool keyboard = false, bool preflightOnly = false) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
@@ -956,6 +956,11 @@ public static class ProbeCheck {
                 parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             SetFocus(ctx.Window);
             Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
+            if (preflightOnly) {
+                Check(test(sink, ptr, (UIntPtr)81, IntPtr.Zero, out int consumed) == 0 &&
+                    consumed == 1 && ctx.Writes == 0, "processor preflight");
+                return;
+            }
             if (keyboard || settingsCase != 0) {
                 KeyboardReplay(ctx, ptr, sink, Press);
                 return;
@@ -1702,6 +1707,90 @@ public static class ProbeCheck {
             "final page");
     }
 
+    private static void ProcessorReaders(string scenario, Manager[] managers, Action<int> activate,
+        Action<int> deactivate, Action<int> release, Action<string> pause) {
+        bool late = scenario == "late" || scenario == "stop";
+        bool shared = scenario == "shared";
+        Check(late || shared || scenario == "early", "processor scenario");
+        int retained = 0;
+        void Verify(int revision, int mask) {
+            Check(revisionProbe() == (ulong)revision, "unexpected feed");
+            for (int i = 1; i < revision; i++) {
+                uint expected = (mask & (1 << (i - 1))) == 0 ? 1u : 2u;
+                uint actual = retiredProbe((uint)i);
+                Check(actual == expected, $"revision={revision} previous={i} expected={expected} actual={actual}");
+            }
+            Check(retiredProbe((uint)revision) == 0, "current retired");
+        }
+        void Point(string stage) {
+            Verify(8, retained);
+            pause($"{stage} {retained}");
+            Verify(8, retained);
+        }
+        activate(0);
+        if (!late) {
+            for (int i = 1; i < 4; i++) {
+                activate(i);
+            }
+        }
+        pause("ready");
+        for (int version = 1; version <= 8; version++) {
+            pause($"next {version}");
+            Check(System.Threading.SpinWait.SpinUntil(() => revisionProbe() == (ulong)version, 15000),
+                "processor revision timeout");
+            Verify(version, retained);
+            if (late && version <= 3) {
+                activate(version);
+                retained |= 1 << (version - 1);
+            }
+            for (int i = 0; i < 4; i++) {
+                if (version == (shared ? 4 : 4 + i)) {
+                    Replay(managers[i], null, false, null, "词" + version, null);
+                    retained |= 1 << (version - 1);
+                }
+            }
+        }
+        Point("held");
+        foreach (Manager manager in managers) {
+            var sink = manager.Current;
+            var focus = Slot<FocusCall>(sink, 3);
+            Check(focus(sink, 0) == 0, "processor blur");
+            Verify(8, retained);
+            Check(focus(sink, 1) == 0, "processor refocus");
+            Verify(8, retained);
+        }
+        Point("focus");
+        if (scenario != "stop") {
+            for (int i = 0; i < 4; i++) {
+                Replay(managers[i], null, false, null, null, null, preflightOnly: true);
+                if (!shared || i == 3) {
+                    retained &= ~(1 << (shared ? 3 : 3 + i));
+                }
+                Verify(8, retained);
+                Replay(managers[i], null, false, null, "词8", null);
+                Verify(8, retained);
+            }
+        }
+        Point("input");
+        for (int i = 3; i >= 0; i--) {
+            deactivate(i);
+            Verify(8, retained);
+        }
+        Point("inactive");
+        for (int i = 3; i >= 0; i--) {
+            release(i);
+            if (late && i > 0) {
+                retained &= ~(1 << (i - 1));
+            }
+            if (scenario == "stop") {
+                retained &= ~(1 << (i + 3));
+            }
+            Verify(8, retained);
+        }
+        Check(retained == 0, "remaining processor reader");
+        Point("released");
+    }
+
     public static void RunStream(string path) {
         RunProcessors(path, null, false, true);
     }
@@ -1763,6 +1852,25 @@ public static class ProbeCheck {
                 var publish = Marshal.GetDelegateForFunctionPointer<ReleaseGate>(
                     NativeLibrary.GetExport(module, "KeyInkTestPublish"));
                 publish();
+                var scenario = Environment.GetEnvironmentVariable("KEYINK_PROCESSORS");
+                if (!string.IsNullOrEmpty(scenario)) {
+                    ProcessorReaders(scenario, managers, i => {
+                        Start(i);
+                        Ready(i);
+                    }, i => {
+                        Check(Slot<Deactivate>(objects[i], 4)(objects[i]) == 0 &&
+                            managers[i].Current == IntPtr.Zero, "reader deactivate");
+                    }, i => {
+                        Check(Release(objects[i]) == 0, "reader release");
+                        Marshal.Release(pointers[i]);
+                    }, Pause);
+                    revisionProbe = null;
+                    retiredProbe = null;
+                    Check(unload() == 0, "reader cleanup");
+                    NativeLibrary.Free(module);
+                    Console.WriteLine("done");
+                    return;
+                }
             }
             Start(0);
             Ready(0);
