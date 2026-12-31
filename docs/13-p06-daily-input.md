@@ -285,3 +285,21 @@ Windows 2022 Release，2026-12-31 UTC。共 [340 条资源记录](experiments/p0
 [输入引擎](../../crates/keyink-tsf/src/keys/engine.rs) 在预检且无组合、待写、标点预测或切换手势时刷新。假设 C 组输入引擎仍持有第 1 版，后台只保留最新版。沿用 C 全部场景及检查，仅在测试门闩构建、显式启用后为 1 至 36 版各留一个 Weak。通过 strong_count 区分未记录、已无强引用和仍有强引用，不升级引用。弱引用会保留控制块，故新一轮与 C 分开看。
 
 每步完成后要求 C 只有第 1 版旧快照可达，D 所有旧版均已无强引用，A/B 不应有退休版本。末次静置后复查，执行一次空闲字母预检，不投递按下，要求不写入且旧版均无强引用，再保留原最终两项写入与退出检查。失败时记录实际结果，不能据预期宣称通过。该试验只检查 Data 的存活，不能推断分配器向系统归还内存的时点。
+
+### P06.05D 验收结论
+
+[PR #115](https://github.com/valuetodays/keyink/pull/115) head e338edeef6fb671d19c7c21d3badcf7f5ff84439，[CI #317](https://github.com/valuetodays/keyink/actions/runs/52951697451) 受测 dd46d155b8d05a622e29cd1227ce731e0687bd59，[Main #318](https://github.com/valuetodays/keyink/actions/runs/52953058292) push 受测 d298254524eeb6efeabd121c61783ab1927f3a45。两轮 25/25，Windows 181、Ubuntu 149 次工具链 Rust 测试通过（含 Release 重复），失败、忽略为零。Lifecycle 各 84 点。无失败修复。
+
+复现命令同 C，Windows 2022，2026-12-31 UTC。[688 条带弱引用探针的资源记录](experiments/p06-05d-readers.csv)与 C 分开保存。下表的作业日志可核查 READERS 逐组结果。每端每组 36 步，末次空闲预检均通过，超出目标时长的活动窗和重试均为零。
+
+| CI | 作业 | 顺序 | UTC 起止 | 毫秒 |
+|---|---|---|---|---:|
+|317|[Factors (8 hosts)](https://github.com/valuetodays/keyink/actions/runs/52951697451/job/163942676782)|ABCD|10:55:29 至 11:00:12|282433|
+|317|[Factors (1 hosts)](https://github.com/valuetodays/keyink/actions/runs/52951697451/job/163942676874)|ABCD|10:56:50 至 11:01:18|267811|
+|318|[Factors (1 hosts)](https://github.com/valuetodays/keyink/actions/runs/52953058292/job/163947185719)|DCBA|11:04:55 至 11:09:21|266203|
+|318|[Factors (8 hosts)](https://github.com/valuetodays/keyink/actions/runs/52953058292/job/163947185821)|DCBA|11:04:51 至 11:09:24|273618|
+
+- A、B 未退休任何版本。C、D 都从第 1 版换至第 37 版。C 组测量期间无按键，每步旧版中只有第 1 版仍有强引用。第 2 至 36 版在各自被替换后的检查点均无强引用。D 组每端写入 432 次，每步检查时所有旧版均已无强引用。
+- C 组末次静置后再次确认旧版 1 仍存活。仅执行一次空闲按键预检，尚未投递按下，旧版 1 强引用已归零，写入数不变。再核对最新页两项和卸载。上述证据覆盖两轮共 18 个仅更新宿主、18 个混合宿主。
+- 结果符合空闲输入引擎延迟切换的机制。该场景没有逐代堆积，不能把进程私有内存差值全部归给这一份旧快照。Arc 的强引用归零也不保证操作系统立即看到私有字节下降。单端只有一个激活处理器，多个处理器分别停留在不同代次、持续组合和挂起写入不在本轮结论内。
+- 保留正式刷新策略和组合隔离。后续资源专项优先构造同一进程内多处理器错开刷新，检查旧版本数量与停留代次的关系。P06.06 微软五笔对照可先整理合成序列和键墨侧预期，未观测的微软行为保持待验。桌面实机仍暂缓。
