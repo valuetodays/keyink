@@ -80,6 +80,24 @@ jobs:
         shell: pwsh
         run: ./scripts/test-host-tail.ps1
 
+  host-resources:
+    name: Resources (${{ matrix.hosts }} hosts)
+    strategy:
+      fail-fast: false
+      matrix:
+        hosts: [1, 8]
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build locked release TSF
+        run: cargo build --locked --release -p keyink-tsf
+      - name: Measure process resources and thread CPU
+        shell: pwsh
+        run: ./scripts/test-host-resources.ps1 -Workers ${{ matrix.hosts }}
+
   memory-layers:
     name: Memory layers (windows-2022)
     runs-on: windows-2022

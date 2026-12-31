@@ -1423,6 +1423,18 @@ public static class ProbeCheck {
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static void EmptyCall() { }
 
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
+    [DllImport("kernel32.dll")]
+    private static extern bool GetThreadTimes(IntPtr thread, out long created, out long exited,
+        out long kernel, out long user);
+
+    private static long ThreadCpu() {
+        Check(GetThreadTimes(GetCurrentThread(), out _, out _, out long kernel, out long user),
+            "thread times");
+        return kernel + user;
+    }
+
     private static void StreamInput(Context ctx, Action<uint> press) {
         long Now() => System.Diagnostics.Stopwatch.GetTimestamp();
         long hz = System.Diagnostics.Stopwatch.Frequency;
@@ -1431,8 +1443,10 @@ public static class ProbeCheck {
             Console.Out.Flush();
         }
         bool split = Environment.GetEnvironmentVariable("KEYINK_STREAM_SPLIT") == "1";
-        var sample = new long[14];
-        var longest = new long[14];
+        bool resources = Environment.GetEnvironmentVariable("KEYINK_RESOURCE") == "1";
+        var sample = new long[resources ? 16 : 14];
+        var longest = new long[sample.Length];
+        long cpuStart = 0;
         void Prepare() {
             Array.Clear(sample, 0, sample.Length);
             sample[10] = -1;
@@ -1441,9 +1455,18 @@ public static class ProbeCheck {
             sample[13] = Now() - clock;
             position = 0;
             recording = sample;
+            if (resources) {
+                long probe = Now();
+                cpuStart = ThreadCpu();
+                sample[15] = Now() - probe;
+            }
         }
         void Finish(long elapsed, bool maximum) {
             recording = null;
+            if (resources) {
+                sample[14] = ThreadCpu() - cpuStart;
+                Check(sample[14] >= 0, "thread clock regression");
+            }
             Check(position == 10 && sample[10] >= 0 && sample[10] <= sample[9], "nested insert");
             long sum = sample[11] + sample[12];
             for (int i = 0; i < 10; i++) {
@@ -1483,6 +1506,27 @@ public static class ProbeCheck {
             var command = Console.ReadLine();
             if (command == "stop") {
                 break;
+            }
+            if (resources && command == "before") {
+                var control = new long[10];
+                int at = 0;
+                for (int i = 0; i < control.Length; i++) {
+                    Prepare();
+                    long started = Now();
+                    string observed = Commit(false, ' ');
+                    control[i] = Now() - started;
+                    bool higher = i == 0 || control[i] > control[at];
+                    Finish(control[i], higher);
+                    if (higher) {
+                        at = i;
+                    }
+                    Check(observed == old, "pre-update version");
+                    System.Threading.Thread.Yield();
+                }
+                Array.Sort(control);
+                Send($"10 {control[4]} {control[9]} {control[9]} {control[9]} {at + 1} {ctx.Writes}");
+                Send(string.Join(" ", longest));
+                continue;
             }
             Check(command == "live" || command == "hold" || command == "bad", "stream protocol");
             bool held = command != "live";
