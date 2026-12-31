@@ -136,6 +136,22 @@ jobs:
         shell: pwsh
         run: ./scripts/test-host-factors.ps1 -Workers ${{ matrix.hosts }}
 
+  processor-readers:
+    name: Processor readers (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build isolated diagnostic TSF
+        env:
+          RUSTFLAGS: --cfg keyink_test_gate
+        run: cargo build --locked --release -p keyink-tsf
+      - name: Verify shared and staggered processor snapshots
+        shell: pwsh
+        run: ./scripts/test-processor-readers.ps1
+
   memory-layers:
     name: Memory layers (windows-2022)
     runs-on: windows-2022
