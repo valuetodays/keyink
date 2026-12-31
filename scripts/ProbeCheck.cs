@@ -1502,6 +1502,10 @@ public static class ProbeCheck {
         string old = "急转";
         Check(Commit(false, ' ') == old, "baseline");
         Send("ready");
+        if (revisionProbe != null) {
+            RunFactors(ctx, press, Commit, revisionProbe);
+            return;
+        }
         while (true) {
             var command = Console.ReadLine();
             if (command == "stop") {
@@ -1612,6 +1616,71 @@ public static class ProbeCheck {
         }
     }
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate ulong RevisionProbe();
+    [ThreadStatic]
+    private static RevisionProbe revisionProbe;
+
+    private static void RunFactors(Context ctx, Action<uint> press, Func<bool, char, string> commit,
+        RevisionProbe revision) {
+        void Signal(string state) {
+            Console.WriteLine(state);
+            Console.Out.Flush();
+        }
+        void Await(ulong expected) {
+            var limit = System.Diagnostics.Stopwatch.StartNew();
+            while (revision() < expected) {
+                Check(limit.ElapsedMilliseconds < 15000, "revision timeout");
+                System.Threading.Thread.Sleep(5);
+            }
+            Check(revision() == expected, "revision mismatch");
+        }
+        string First(ulong n) => n % 2 == 1 ? "墨迹" : "键墨";
+        string Second(ulong n) => n % 2 == 1 ? "甲词" : "乙词";
+        var group = Console.ReadLine();
+        Check(group == "A" || group == "B" || group == "C" || group == "D", "factor group");
+        bool typing = group == "B" || group == "D";
+        bool update = group == "C" || group == "D";
+        ulong current = 1;
+        Await(current);
+        Check(commit(false, ' ') == First(current) && commit(false, '2') == Second(current), "warm page");
+        int writes = ctx.Writes;
+        Signal("warm");
+        for (int step = 1; step <= 36; step++) {
+            Check(Console.ReadLine() == "begin" && revision() == current, "factor start");
+            if (typing) {
+                press('Q');
+            }
+            Signal("armed");
+            Check(Console.ReadLine() == "run", "factor release");
+            ulong next = update ? current + 1 : current;
+            if (typing) {
+                Check(commit(true, ' ') == First(current), "old composition");
+                bool advanced = false;
+                for (int i = 0; i < 9; i++) {
+                    string word = commit(false, ' ');
+                    if (word == First(next)) {
+                        advanced = true;
+                    } else {
+                        Check(!advanced && word == First(current), "page reversal");
+                    }
+                }
+            }
+            Await(next);
+            if (typing) {
+                Check(commit(false, ' ') == First(next) && commit(false, '2') == Second(next),
+                    "updated page");
+                writes += 12;
+            }
+            Check(ctx.Writes == writes, "factor writes");
+            current = next;
+            Signal($"{step} {current} {writes}");
+        }
+        Check(Console.ReadLine() == "stop", "factor stop");
+        Check(commit(false, ' ') == First(current) && commit(false, '2') == Second(current),
+            "final page");
+    }
+
     public static void RunStream(string path) {
         RunProcessors(path, null, false, true);
     }
@@ -1664,6 +1733,13 @@ public static class ProbeCheck {
         }
         Check(Release(factory) == 0 && unload() == 1, "host factory");
         if (stream) {
+            if (Environment.GetEnvironmentVariable("KEYINK_FACTOR") == "1") {
+                revisionProbe = Marshal.GetDelegateForFunctionPointer<RevisionProbe>(
+                    NativeLibrary.GetExport(module, "KeyInkTestRevision"));
+                var publish = Marshal.GetDelegateForFunctionPointer<ReleaseGate>(
+                    NativeLibrary.GetExport(module, "KeyInkTestPublish"));
+                publish();
+            }
             Start(0);
             Ready(0);
             try {
@@ -1671,6 +1747,7 @@ public static class ProbeCheck {
                 Replay(managers[0], null, false, null, null, null);
             } finally {
                 settingsCase = 0;
+                revisionProbe = null;
             }
             Close(0);
             for (int i = 1; i < objects.Length; i++) {

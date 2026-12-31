@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split, [switch]$Resources, [switch]$Sample, [switch]$Extended)
+param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split, [switch]$Resources, [switch]$Sample, [switch]$Extended, [ValidateSet('A','B','C','D')][string]$Factor)
 $ErrorActionPreference = 'Stop'
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $hz = [Diagnostics.Stopwatch]::Frequency
@@ -38,6 +38,7 @@ function Start-TrialHost {
     $info.Environment['LOCALAPPDATA'] = $isolated
     $info.Environment['KEYINK_STREAM_SPLIT'] = [string][int]$Split.IsPresent
     $info.Environment['KEYINK_RESOURCE'] = [string][int]$Resources.IsPresent
+    $info.Environment['KEYINK_FACTOR'] = [string][int][bool]$Factor
     $child = @'
 $ErrorActionPreference = 'Stop'
 Add-Type -Path ./ProbeCheck.cs
@@ -134,6 +135,14 @@ try {
             throw 'Stream start failed'
         }
         $counts[$proc.Id] = 1
+    }
+    if ($Factor) {
+        if (-not $Sample -or $Resources -or $Extended -or $Split -or $Rows -ne 100000) {
+            throw 'Invalid factor mode'
+        }
+        . (Join-Path $PSScriptRoot 'measure-factors.ps1')
+        $ok = $true
+        return
     }
     if ($Resources -or $Extended) {
         Measure-QuietWindow $children ready 0

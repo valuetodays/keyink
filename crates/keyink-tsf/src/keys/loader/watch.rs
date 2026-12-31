@@ -21,7 +21,14 @@ unsafe extern "system" {
 
 #[cfg(keyink_test_gate)]
 mod diagnostics {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+    pub(super) static REVISION: AtomicU64 = AtomicU64::new(0);
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn KeyInkTestRevision() -> u64 {
+        REVISION.load(Ordering::Acquire)
+    }
 
     pub(super) static CHANGES: AtomicU32 = AtomicU32::new(0);
     pub(super) static REJECTS: AtomicU32 = AtomicU32::new(0);
@@ -171,11 +178,14 @@ impl Watch {
         if let Some(next) = changed {
             current.settings = next;
         }
+        #[cfg(keyink_test_gate)]
+        let published = current.number;
         drop(current);
         drop(retired);
         #[cfg(keyink_test_gate)]
         {
             use std::sync::atomic::Ordering;
+            diagnostics::REVISION.store(published, Ordering::Release);
             if changed.is_some() {
                 diagnostics::CHANGES.fetch_add(1, Ordering::Release);
             } else if settings.is_none() {
