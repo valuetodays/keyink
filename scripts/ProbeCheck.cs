@@ -1443,8 +1443,8 @@ public static class ProbeCheck {
                 press('Q');
             }
             long armed = Now();
-            Send("armed");
             if (held) {
+                Send("armed");
                 Check(Console.ReadLine() == "resume", "missing barrier");
                 Check(Commit(true, ' ') == old, "pinned composition");
             }
@@ -1470,6 +1470,9 @@ public static class ProbeCheck {
                 }
                 Check(word == old, "unexpected version");
                 lastOld = end;
+                if (!held && ticks.Count == 1) {
+                    Send("armed");
+                }
                 if (bad && end - begin >= hz / 2) {
                     break;
                 }

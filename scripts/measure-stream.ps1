@@ -113,9 +113,6 @@ try {
                 throw 'Missing composition'
             }
         }
-        if ($mode -eq 'live') {
-            Start-Sleep -Milliseconds 20
-        }
         $start = [Diagnostics.Stopwatch]::GetTimestamp()
         for ($attempt = 0; $attempt -le 5; $attempt++) {
             try {
