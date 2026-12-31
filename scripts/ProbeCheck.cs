@@ -609,6 +609,10 @@ public static class ProbeCheck {
         }
         try {
             State();
+            if (settingsCase == 11) {
+                StreamInput(ctx, press);
+                return;
+            }
             if (settingsCase == 8) {
                 bool Enabled() {
                     State(17);
@@ -1398,6 +1402,93 @@ public static class ProbeCheck {
         RunProcessors(path, null);
     }
 
+    // Isolated STA only. The controller sees counters and QPC ticks, never text.
+    private static void StreamInput(Context ctx, Action<uint> press) {
+        long Now() => System.Diagnostics.Stopwatch.GetTimestamp();
+        long hz = System.Diagnostics.Stopwatch.Frequency;
+        void Send(string message) {
+            Console.WriteLine(message);
+            Console.Out.Flush();
+        }
+        string Commit(bool held, char selection) {
+            int before = ctx.Writes;
+            ctx.Written = "";
+            foreach (char key in held ? "VLF" : "QVLF") {
+                press(key);
+            }
+            Check(ctx.Writes == before, "unexpected early commit");
+            press(selection);
+            Check(ctx.Writes == before + 1, "stream commit count");
+            var actual = new System.Text.StringBuilder(16);
+            Check(GetWindowTextW(ctx.Window, actual, 16) == 2 && actual.ToString() == ctx.Written,
+                "stream edit mismatch");
+            Check(SendMessageW(ctx.Window, 12, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero,
+                "clear hidden edit");
+            return ctx.Written;
+        }
+        string old = "急转";
+        Check(Commit(false, ' ') == old, "baseline");
+        Send("ready");
+        while (true) {
+            var command = Console.ReadLine();
+            if (command == "stop") {
+                break;
+            }
+            Check(command == "live" || command == "hold" || command == "bad", "stream protocol");
+            bool held = command != "live";
+            bool bad = command == "bad";
+            string next = old == "墨迹" ? "键墨" : "墨迹";
+            Check(Commit(false, ' ') == old, "before publication");
+            if (held) {
+                press('Q');
+            }
+            long armed = Now();
+            Send("armed");
+            if (held) {
+                Check(Console.ReadLine() == "resume", "missing barrier");
+                Check(Commit(true, ' ') == old, "pinned composition");
+            }
+            var ticks = new System.Collections.Generic.List<long>();
+            long begin = held ? Now() : armed;
+            var ends = new System.Collections.Generic.List<long>();
+            long peak = -1, end, lastOld = 0;
+            int index = 0;
+            while (true) {
+                long start = Now();
+                string word = Commit(false, ' ');
+                end = Now();
+                ends.Add(end);
+                ticks.Add(end - start);
+                if (end - start > peak) {
+                    peak = end - start;
+                    index = ticks.Count;
+                }
+                Check(end - begin < 20 * hz, "publication timeout");
+                if (!bad && word == next) {
+                    old = next;
+                    break;
+                }
+                Check(word == old, "unexpected version");
+                lastOld = end;
+                if (bad && end - begin >= hz / 2) {
+                    break;
+                }
+                System.Threading.Thread.Yield();
+            }
+            Check(long.TryParse(Console.ReadLine(), out long published), "missing clock");
+            int overlap = ends.FindAll(t => t >= published).Count;
+            string second = old == "墨迹" ? "甲词" : "乙词";
+            Check(Commit(false, '2') == second && Commit(false, ' ') == old, "page order");
+            ticks.Sort();
+            long Rank(int p) => ticks[(int)((ticks.Count * (long)p + 99) / 100) - 1];
+            Send($"{begin} {end} {lastOld} {ticks.Count} {Rank(50)} {Rank(95)} {Rank(99)} {peak} {index} {ctx.Writes} {overlap}");
+        }
+    }
+
+    public static void RunStream(string path) {
+        RunProcessors(path, null, false, true);
+    }
+
     public static void RunReloadHosts(string path) {
         RunProcessors(path, null, true);
     }
@@ -1406,7 +1497,7 @@ public static class ProbeCheck {
         RunProcessors(path, replace, false);
     }
 
-    private static void RunProcessors(string path, Action<int> replace, bool reload) {
+    private static void RunProcessors(string path, Action<int> replace, bool reload, bool stream = false) {
         IntPtr module = NativeLibrary.Load(path);
         var unload = Marshal.GetDelegateForFunctionPointer<CanUnload>(
             NativeLibrary.GetExport(module, "DllCanUnloadNow"));
@@ -1445,6 +1536,25 @@ public static class ProbeCheck {
                 "host create");
         }
         Check(Release(factory) == 0 && unload() == 1, "host factory");
+        if (stream) {
+            Start(0);
+            Ready(0);
+            try {
+                settingsCase = 11;
+                Replay(managers[0], null, false, null, null, null);
+            } finally {
+                settingsCase = 0;
+            }
+            Close(0);
+            for (int i = 1; i < objects.Length; i++) {
+                Check(Release(objects[i]) == 0, "unused processor");
+                Marshal.Release(pointers[i]);
+            }
+            Check(unload() == 0, "stream cleanup");
+            NativeLibrary.Free(module);
+            Console.WriteLine("done");
+            return;
+        }
         if (replace == null) {
             Pause("before");
             Start(0);
