@@ -208,6 +208,7 @@ public static class ProbeCheck {
         }
         public Action AfterInsert;
         public int Insert(uint cookie, uint flags, IntPtr text, int length, IntPtr range) {
+            long insertStart = recording == null ? 0 : Clock();
             Writes++;
             if (cookie != 124 || flags != 1 || range != IntPtr.Zero || Reject) {
                 return -1;
@@ -222,6 +223,9 @@ public static class ProbeCheck {
             }
             Written += value;
             AfterInsert?.Invoke();
+            if (recording != null) {
+                recording[10] = Clock() - insertStart;
+            }
             return 0;
         }
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -929,8 +933,15 @@ public static class ProbeCheck {
         var previous = GetFocus();
         IntPtr parent = IntPtr.Zero;
         void Press(uint vk) {
+            long start = recording == null ? 0 : Clock();
             Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int predicted) == 0 && predicted == 1, "test key");
+            long middle = recording == null ? 0 : Clock();
             Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int eaten) == 0 && eaten == 1, "down key");
+            if (recording != null) {
+                long end = Clock();
+                recording[position++] = middle - start;
+                recording[position++] = end - middle;
+            }
         }
         try {
             manager.Top = ctx;
@@ -1403,12 +1414,45 @@ public static class ProbeCheck {
     }
 
     // Isolated STA only. The controller sees counters and QPC ticks, never text.
+    [ThreadStatic]
+    private static long[] recording;
+    [ThreadStatic]
+    private static int position;
+    private static long Clock() => System.Diagnostics.Stopwatch.GetTimestamp();
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void EmptyCall() { }
+
     private static void StreamInput(Context ctx, Action<uint> press) {
         long Now() => System.Diagnostics.Stopwatch.GetTimestamp();
         long hz = System.Diagnostics.Stopwatch.Frequency;
         void Send(string message) {
             Console.WriteLine(message);
             Console.Out.Flush();
+        }
+        bool split = Environment.GetEnvironmentVariable("KEYINK_STREAM_SPLIT") == "1";
+        var sample = new long[14];
+        var longest = new long[14];
+        void Prepare() {
+            Array.Clear(sample, 0, sample.Length);
+            sample[10] = -1;
+            long clock = Now();
+            EmptyCall();
+            sample[13] = Now() - clock;
+            position = 0;
+            recording = sample;
+        }
+        void Finish(long elapsed, bool maximum) {
+            recording = null;
+            Check(position == 10 && sample[10] >= 0 && sample[10] <= sample[9], "nested insert");
+            long sum = sample[11] + sample[12];
+            for (int i = 0; i < 10; i++) {
+                sum += sample[i];
+            }
+            Check(sum <= elapsed, "segment budget");
+            if (maximum) {
+                sample.CopyTo(longest, 0);
+            }
         }
         string Commit(bool held, char selection) {
             int before = ctx.Writes;
@@ -1419,11 +1463,17 @@ public static class ProbeCheck {
             Check(ctx.Writes == before, "unexpected early commit");
             press(selection);
             Check(ctx.Writes == before + 1, "stream commit count");
+            long read = recording == null ? 0 : Now();
             var actual = new System.Text.StringBuilder(16);
             Check(GetWindowTextW(ctx.Window, actual, 16) == 2 && actual.ToString() == ctx.Written,
                 "stream edit mismatch");
+            long clear = recording == null ? 0 : Now();
             Check(SendMessageW(ctx.Window, 12, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero,
                 "clear hidden edit");
+            if (recording != null) {
+                recording[11] = clear - read;
+                recording[12] = Now() - clear;
+            }
             return ctx.Written;
         }
         string old = "急转";
@@ -1454,9 +1504,15 @@ public static class ProbeCheck {
             long peak = -1, end, lastOld = 0;
             int index = 0;
             while (true) {
+                if (split) {
+                    Prepare();
+                }
                 long start = Now();
                 string word = Commit(false, ' ');
                 end = Now();
+                if (split) {
+                    Finish(end - start, end - start > peak);
+                }
                 ends.Add(end);
                 ticks.Add(end - start);
                 if (end - start > peak) {
@@ -1485,6 +1541,30 @@ public static class ProbeCheck {
             ticks.Sort();
             long Rank(int p) => ticks[(int)((ticks.Count * (long)p + 99) / 100) - 1];
             Send($"{begin} {end} {lastOld} {ticks.Count} {Rank(50)} {Rank(95)} {Rank(99)} {peak} {index} {ctx.Writes} {overlap}");
+            if (split) {
+                Send(string.Join(" ", longest));
+                Check(Console.ReadLine() == "steady", "steady barrier");
+                int count = ticks.Count;
+                ticks.Clear();
+                peak = -1;
+                for (int i = 1; i <= count; i++) {
+                    Prepare();
+                    long start = Now();
+                    string word = Commit(false, ' ');
+                    long duration = Now() - start;
+                    Finish(duration, duration > peak);
+                    Check(word == old, "steady version");
+                    ticks.Add(duration);
+                    if (duration > peak) {
+                        peak = duration;
+                        index = i;
+                    }
+                    System.Threading.Thread.Yield();
+                }
+                ticks.Sort();
+                Send($"{count} {Rank(50)} {Rank(95)} {Rank(99)} {peak} {index} {ctx.Writes}");
+                Send(string.Join(" ", longest));
+            }
         }
     }
 

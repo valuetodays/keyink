@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows)
+param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split)
 $ErrorActionPreference = 'Stop'
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $hz = [Diagnostics.Stopwatch]::Frequency
@@ -19,6 +19,7 @@ function Start-TrialHost {
     $info.RedirectStandardOutput = $true
     $info.Environment['KEYINK_TRIAL_DLL'] = $path
     $info.Environment['LOCALAPPDATA'] = $isolated
+    $info.Environment['KEYINK_STREAM_SPLIT'] = [string][int]$Split.IsPresent
     $child = @'
 $ErrorActionPreference = 'Stop'
 Add-Type -Path ./ProbeCheck.cs
@@ -36,6 +37,23 @@ function Read-Checkpoint($proc) {
         throw 'Stream timeout or premature exit'
     }
     return $task.Result
+}
+function Read-Peak($proc, $phase, [long[]]$stats) {
+    $line = Read-Checkpoint $proc
+    if ($line -notmatch '^\d+( \d+){13}$') {
+        throw 'Invalid peak fields'
+    }
+    [long[]]$parts = $line.Split(' ')
+    $sum = $parts[11] + $parts[12]
+    foreach ($i in 0..9) {
+        $sum += $parts[$i]
+    }
+    if ($parts[10] -gt $parts[9] -or $sum -gt $stats[4] -or
+        $stats[1] -gt $stats[2] -or $stats[2] -gt $stats[3] -or $stats[3] -gt $stats[4] -or
+        $stats[5] -lt 1 -or $stats[5] -gt $stats[0]) {
+        throw 'Peak accounting failed'
+    }
+    Write-Host "TAIL $Workers $active $step $mode $id $phase $hz $($stats -join ' ') $line"
 }
 function Stop-TrialHost($proc) {
     $proc.StandardInput.WriteLine('stop')
@@ -134,6 +152,7 @@ try {
             }
             $proc.StandardInput.WriteLine([string]$start)
         }
+        $sizes = @{}
         $latest = $start
         $id = 0
         foreach ($proc in $participants) {
@@ -156,7 +175,30 @@ try {
             $total += $v[3]
             $overlap += $v[10]
             Write-Host "ROUND step=$step mode=$mode host=$id n=$($v[3]) window=$($v[10]) ticks_p50=$($v[4]) p95=$($v[5]) p99=$($v[6]) max=$($v[7]) index=$($v[8]) writes=$($v[9])"
+            if ($Split) {
+                $sizes[$proc.Id] = $v[3]
+                Read-Peak $proc 'change' $v[3..8]
+            }
             $id++
+        }
+        if ($Split) {
+            foreach ($proc in $participants) {
+                $proc.StandardInput.WriteLine('steady')
+            }
+            $id = 0
+            foreach ($proc in $participants) {
+                $line = Read-Checkpoint $proc
+                if ($line -notmatch '^\d+( \d+){6}$') {
+                    throw 'Malformed steady metrics'
+                }
+                [long[]]$fixed = $line.Split(' ')
+                $counts[$proc.Id] += $sizes[$proc.Id]
+                if ($fixed[0] -ne $sizes[$proc.Id] -or $fixed[6] -ne $counts[$proc.Id]) {
+                    throw 'Steady count mismatch'
+                }
+                Read-Peak $proc 'steady' $fixed[0..5]
+                $id++
+            }
         }
         if ($mode -ne 'bad') {
             $us = [long](($latest - $start) * 1000000.0 / $hz)
