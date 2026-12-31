@@ -77,6 +77,8 @@ foreach ($step in 1..36) {
     }
 }
 Send-Command 'stop'
+Confirm-Response "readers $Factor $number $writes"
+Write-Host "READERS group=$Factor hosts=$Workers checked_steps=36 final_preflight=ok"
 foreach ($proc in $children) {
     if ((Read-Checkpoint $proc) -cne 'done' -or -not $proc.WaitForExit(15000) -or $proc.ExitCode -ne 0) {
         throw 'Factor host cleanup failed'

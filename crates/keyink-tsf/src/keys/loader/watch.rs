@@ -21,7 +21,32 @@ unsafe extern "system" {
 
 #[cfg(keyink_test_gate)]
 mod diagnostics {
-    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    use super::Data;
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    use std::sync::{Arc, OnceLock, Weak};
+
+    static TRACK: AtomicBool = AtomicBool::new(false);
+    static RETIRED: [OnceLock<Weak<Data>>; 36] = [const { OnceLock::new() }; 36];
+
+    pub(super) fn remember(number: u64, data: &Arc<Data>) {
+        if TRACK.load(Ordering::Acquire) && (1..=36).contains(&number) {
+            let _ = RETIRED[number as usize - 1].set(Arc::downgrade(data));
+        }
+    }
+
+    // One isolated DLL per trial. Zero arms the probe before activation.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn KeyInkTestRetired(number: u32) -> u32 {
+        if number == 0 {
+            TRACK.store(true, Ordering::Release);
+            return 0;
+        }
+        match RETIRED.get(number as usize - 1).and_then(OnceLock::get) {
+            None => 0,
+            Some(data) if data.strong_count() == 0 => 1,
+            Some(_) => 2,
+        }
+    }
 
     pub(super) static REVISION: AtomicU64 = AtomicU64::new(0);
 
@@ -171,6 +196,8 @@ impl Watch {
         });
         let mut current = self.value.lock().unwrap_or_else(|e| e.into_inner());
         let retired = update.map(|(number, data)| {
+            #[cfg(keyink_test_gate)]
+            diagnostics::remember(current.number, &current.data);
             current.number = number;
             std::mem::replace(&mut current.data, data)
         });

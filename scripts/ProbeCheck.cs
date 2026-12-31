@@ -614,7 +614,10 @@ public static class ProbeCheck {
         try {
             State();
             if (settingsCase == 11) {
-                StreamInput(ctx, press);
+                StreamInput(ctx, press, () => {
+                    Check(test(sink, ptr, (UIntPtr)81, IntPtr.Zero, out int predicted) == 0
+                        && predicted == 1, "idle preflight");
+                });
                 return;
             }
             if (settingsCase == 8) {
@@ -1435,7 +1438,7 @@ public static class ProbeCheck {
         return kernel + user;
     }
 
-    private static void StreamInput(Context ctx, Action<uint> press) {
+    private static void StreamInput(Context ctx, Action<uint> press, Action preflight) {
         long Now() => System.Diagnostics.Stopwatch.GetTimestamp();
         long hz = System.Diagnostics.Stopwatch.Frequency;
         void Send(string message) {
@@ -1503,7 +1506,7 @@ public static class ProbeCheck {
         Check(Commit(false, ' ') == old, "baseline");
         Send("ready");
         if (revisionProbe != null) {
-            RunFactors(ctx, press, Commit, revisionProbe);
+            RunFactors(ctx, press, Commit, revisionProbe, preflight);
             return;
         }
         while (true) {
@@ -1621,8 +1624,20 @@ public static class ProbeCheck {
     [ThreadStatic]
     private static RevisionProbe revisionProbe;
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate uint RetiredProbe(uint number);
+    [ThreadStatic]
+    private static RetiredProbe retiredProbe;
+
     private static void RunFactors(Context ctx, Action<uint> press, Func<bool, char, string> commit,
-        RevisionProbe revision) {
+        RevisionProbe revision, Action preflight) {
+        void VerifyReaders(ulong currentVersion, bool pinned) {
+            for (uint i = 1; i < currentVersion; i++) {
+                uint expected = pinned && i == 1 ? 2u : 1u;
+                Check(retiredProbe(i) == expected, "retired state " + i + " at " + currentVersion);
+            }
+            Check(retiredProbe((uint)currentVersion) == 0, "active version retired");
+        }
         void Signal(string state) {
             Console.WriteLine(state);
             Console.Out.Flush();
@@ -1674,9 +1689,15 @@ public static class ProbeCheck {
             }
             Check(ctx.Writes == writes, "factor writes");
             current = next;
+            VerifyReaders(current, group == "C");
             Signal($"{step} {current} {writes}");
         }
         Check(Console.ReadLine() == "stop", "factor stop");
+        VerifyReaders(current, group == "C");
+        preflight();
+        Check(ctx.Writes == writes, "preflight wrote text");
+        VerifyReaders(current, false);
+        Signal($"readers {group} {current} {writes}");
         Check(commit(false, ' ') == First(current) && commit(false, '2') == Second(current),
             "final page");
     }
@@ -1734,6 +1755,9 @@ public static class ProbeCheck {
         Check(Release(factory) == 0 && unload() == 1, "host factory");
         if (stream) {
             if (Environment.GetEnvironmentVariable("KEYINK_FACTOR") == "1") {
+                retiredProbe = Marshal.GetDelegateForFunctionPointer<RetiredProbe>(
+                    NativeLibrary.GetExport(module, "KeyInkTestRetired"));
+                Check(retiredProbe(0) == 0 && retiredProbe(1) == 0, "fresh diagnostic");
                 revisionProbe = Marshal.GetDelegateForFunctionPointer<RevisionProbe>(
                     NativeLibrary.GetExport(module, "KeyInkTestRevision"));
                 var publish = Marshal.GetDelegateForFunctionPointer<ReleaseGate>(
@@ -1748,6 +1772,7 @@ public static class ProbeCheck {
             } finally {
                 settingsCase = 0;
                 revisionProbe = null;
+                retiredProbe = null;
             }
             Close(0);
             for (int i = 1; i < objects.Length; i++) {
