@@ -8,6 +8,9 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[path = "key_latency/mixed.rs"]
+mod mixed;
+
 const WARM: usize = 1000;
 const RUNS: usize = 10_000;
 const SIZES: [usize; 3] = [1000, 10_000, 100_000];
@@ -44,6 +47,7 @@ fn report(size: usize, name: &str, mut values: Vec<u128>, expected: usize) {
 }
 
 struct Trial {
+    base: Arc<Base>,
     codes: Vec<String>,
     words: Vec<String>,
     data: Arc<Compiled>,
@@ -67,7 +71,8 @@ impl Trial {
                 stem: None,
             })
             .collect();
-        let data = Arc::new(Base::new(&rows).compile(&[]).unwrap());
+        let base = Base::new(&rows);
+        let data = Arc::new(base.compile(&[]).unwrap());
         let policy = Policy {
             unique: Unique::Auto,
             fifth: Fifth::Visible,
@@ -75,6 +80,7 @@ impl Trial {
         let mut bridge = Bridge::new(data.clone(), NonZeroUsize::new(5).unwrap(), policy);
         let focus = bridge.focus(Access::Editable);
         Self {
+            base,
             codes,
             words,
             data,
@@ -176,6 +182,10 @@ impl Trial {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--mixed") {
+        mixed::experiment();
+        return;
+    }
     for size in SIZES {
         let mut trial = Trial::new(size);
         trial.replay::<true>();
