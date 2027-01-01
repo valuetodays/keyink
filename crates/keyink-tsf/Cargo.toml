@@ -25,3 +25,4 @@ keyink-render = { path = "../keyink-render" }
 [features]
 paired = []
 handoff = ["paired"]
+drop-trace = ["paired"]

@@ -928,7 +928,7 @@ public static class ProbeCheck {
     }
 
     private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish, bool keyboard = false, bool preflightOnly = false,
-        Action<long> timing = null, bool retryBusy = false) {
+        Action<long> timing = null, bool retryBusy = false, Action<long, long, long> splitKey = null) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
@@ -939,14 +939,21 @@ public static class ProbeCheck {
         void Press(uint vk) {
             long start = recording == null && timing == null ? 0 : Clock();
             Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int predicted) == 0 && predicted == 1, "test key");
-            long middle = recording == null ? 0 : Clock();
+            long middle = recording == null && splitKey == null ? 0 : Clock();
             Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int eaten) == 0 && eaten == 1, "down key");
             if (recording != null) {
                 long end = Clock();
                 recording[position++] = middle - start;
                 recording[position++] = end - middle;
             }
-            timing?.Invoke(Clock() - start);
+            if (splitKey != null) {
+                long end = Clock();
+                splitKey(start, middle, end);
+                splitKey = null;
+                timing?.Invoke(end - start);
+            } else {
+                timing?.Invoke(Clock() - start);
+            }
         }
         try {
             manager.Top = ctx;
@@ -1717,8 +1724,12 @@ public static class ProbeCheck {
             "final page");
     }
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate ulong DropProbe(uint field);
+
     private static void ProcessorReaders(string scenario, Manager[] managers, Action<int> activate,
-        Action<int> deactivate, Action<int> release, Action<string> pause, Counter busy) {
+        Action<int> deactivate, Action<int> release, Action<string> pause, Counter busy, DropProbe probe) {
+        var traces = new System.Collections.Generic.List<string>();
         bool paired = busy != null;
         bool handoff = Environment.GetEnvironmentVariable("KEYINK_PAIR") == "handoff";
         var first = new long[4];
@@ -1767,12 +1778,39 @@ public static class ProbeCheck {
                                 first[i] = ticks;
                             }
                         }
+                        Action<long, long, long> Trace(bool retry) {
+                            if (probe == null) {
+                                return null;
+                            }
+                            ulong before = probe(0);
+                            uint thread = GetCurrentThreadId();
+                            return (start, middle, end) => {
+                                bool expected = handoff && late && i > 0 &&
+                                    (scenario != "late" || i != 1 || retry);
+                                ulong drops = probe(0) - before;
+                                Check(drops == (expected ? 1UL : 0UL), "unexpected release count");
+                                Check(start <= middle && middle <= end, "key ordering");
+                                long elapsed = 0, offset = 0;
+                                if (expected) {
+                                    long begin = (long)probe(1);
+                                    long finish = (long)probe(2);
+                                    Check(thread == probe(3) && thread == GetCurrentThreadId(), "release thread");
+                                    Check(start <= begin && begin <= finish && finish <= middle, "release outside Test");
+                                    elapsed = finish - begin;
+                                    offset = begin - start;
+                                }
+                                traces.Add($"drop {i} {(retry ? 1 : 0)} {System.Diagnostics.Stopwatch.Frequency} " +
+                                    $"{middle - start} {end - middle} {drops} {elapsed} {offset}");
+                            };
+                        }
                         if (scenario == "late" && i == 1) {
                             Check(busy() == (handoff ? 1u : 0u), "wrong diagnostic build");
-                            Replay(managers[i], null, false, null, "词1", null, timing: Sample, retryBusy: true);
+                            Replay(managers[i], null, false, null, "词1", null, timing: Sample,
+                                retryBusy: true, splitKey: Trace(false));
                             Check(keys == 6, "busy sequence");
                         }
-                        Replay(managers[i], null, false, null, "词" + version, null, timing: Sample);
+                        Replay(managers[i], null, false, null, "词" + version, null, timing: Sample,
+                            splitKey: Trace(keys == 6));
                         Check(keys == (scenario == "late" && i == 1 ? 11 : 5), "first timing");
                         if (handoff && late && i > 0) {
                             retained &= ~(1 << (i - 1));
@@ -1838,6 +1876,9 @@ public static class ProbeCheck {
         if (paired) {
             pause($"ticks {System.Diagnostics.Stopwatch.Frequency} {string.Join(" ", first)} " +
                 $"{count} {warm[249]} {warm[474]} {warm[494]} {warm[499]}");
+            foreach (var line in traces) {
+                pause(line);
+            }
         }
     }
 
@@ -1918,7 +1959,9 @@ public static class ProbeCheck {
                     }, i => {
                         Check(Release(objects[i]) == 0, "reader release");
                         Marshal.Release(pointers[i]);
-                    }, Pause, busy);
+                    }, Pause, busy, Environment.GetEnvironmentVariable("KEYINK_DROP_TRACE") == "1"
+                        ? Marshal.GetDelegateForFunctionPointer<DropProbe>(NativeLibrary.GetExport(module, "KeyInkTestDrop"))
+                        : null);
                     revisionProbe = null;
                     retiredProbe = null;
                     Check(unload() == 0, "reader cleanup");

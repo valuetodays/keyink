@@ -46,8 +46,15 @@ fn key(code: &str) -> Option<[u8; 4]> {
 impl Drop for Data {
     fn drop(&mut self) {
         crate::keys::loader::forget(self);
+        #[cfg(all(keyink_test_gate, feature = "drop-trace"))]
+        if let Some(overlay) = self.overlay.take() {
+            trace::release(overlay);
+        }
     }
 }
+
+#[cfg(all(keyink_test_gate, feature = "drop-trace"))]
+mod trace;
 
 impl Data {
     pub(in crate::keys) fn personalize(base: Arc<Self>, rules: &Personal) -> Arc<Self> {
