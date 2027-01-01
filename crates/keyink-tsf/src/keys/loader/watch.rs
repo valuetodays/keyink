@@ -25,6 +25,16 @@ mod diagnostics {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::{Arc, OnceLock, Weak};
 
+    #[cfg(feature = "paired")]
+    pub(super) static BUSY: AtomicBool = AtomicBool::new(false);
+
+    #[cfg(feature = "paired")]
+    #[unsafe(no_mangle)]
+    pub extern "system" fn KeyInkTestBusy() -> u32 {
+        BUSY.store(true, Ordering::Release);
+        u32::from(cfg!(feature = "handoff"))
+    }
+
     static TRACK: AtomicBool = AtomicBool::new(false);
     static RETIRED: [OnceLock<Weak<Data>>; 36] = [const { OnceLock::new() }; 36];
 
@@ -108,6 +118,11 @@ pub(in crate::keys) struct Feed {
 
 impl Feed {
     pub(in crate::keys) fn current(&self) -> Option<(Settings, Arc<Data>)> {
+        // Simulate a publisher holding the value for one nonblocking read.
+        #[cfg(all(keyink_test_gate, feature = "paired"))]
+        let _publisher = diagnostics::BUSY
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+            .then(|| self.value.try_lock().ok());
         let live = self.value.try_lock().ok()?;
         Some((live.settings, live.data.clone()))
     }

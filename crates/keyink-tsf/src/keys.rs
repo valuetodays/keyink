@@ -284,7 +284,19 @@ unsafe fn route(s: This, ctx: This, stroke: Stroke, e: *mut i32) -> i32 {
             if let Some(Some((data, settings, _))) =
                 keys.automatic.get().and_then(|slot| slot.get())
             {
-                engine = engine::Engine::configured(data.clone(), *settings);
+                #[cfg(not(all(keyink_test_gate, feature = "handoff")))]
+                {
+                    engine = engine::Engine::configured(data.clone(), *settings);
+                }
+                #[cfg(all(keyink_test_gate, feature = "handoff"))]
+                if let Ok(mut initial) = data.try_lock() {
+                    if let Some(snapshot) = initial.as_ref() {
+                        engine = engine::Engine::configured(snapshot.clone(), *settings);
+                        if engine.is_some() {
+                            *initial = None;
+                        }
+                    }
+                }
             }
         }
         let release = matches!(phase, Phase::Up) && !stroke.shift();

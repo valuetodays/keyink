@@ -1,10 +1,11 @@
 #Requires -Version 7.0
+param([ValidateSet('paired','handoff')][string]$Variant)
 $ErrorActionPreference = 'Stop'
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $folder = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $ok = $false
 $groups = 0
-Write-Host "PROCESSORS start=$([DateTimeOffset]::UtcNow.ToString('o')) expected_minutes=3-7"
+Write-Host "PROCESSORS variant=$Variant start=$([DateTimeOffset]::UtcNow.ToString('o')) expected_minutes=3-7"
 try {
     [void][IO.Directory]::CreateDirectory($folder)
     $copy = Join-Path $folder 'keyink_tsf.dll'
@@ -20,7 +21,7 @@ try {
     }
     foreach ($rows in 1000, 100000) {
         foreach ($case in $order) {
-            & (Join-Path $PSScriptRoot 'measure-stream.ps1') -Dll $copy -Workers 1 -Rows $rows -Sample -Factor C -Processors $case
+            & (Join-Path $PSScriptRoot 'measure-stream.ps1') -Dll $copy -Workers 1 -Rows $rows -Sample -Factor C -Processors $case -Variant $Variant
             $groups++
         }
     }
