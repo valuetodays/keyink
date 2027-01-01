@@ -1,4 +1,4 @@
-//! One isolated diagnostic DLL. Readers sample only around a single STA key.
+//! One isolated diagnostic DLL. Record STA input and teardown separately.
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -19,7 +19,7 @@ fn clock() -> u64 {
     value as u64
 }
 
-pub(super) fn release<T>(value: T) {
+pub(super) fn release<T>(data: &super::Data, value: T) {
     // SAFETY: no arguments or handles, reports only the caller.
     let thread = unsafe { GetCurrentThreadId() };
     let start = clock();
@@ -29,6 +29,7 @@ pub(super) fn release<T>(value: T) {
     END.store(end, Ordering::Relaxed);
     THREAD.store(u64::from(thread), Ordering::Relaxed);
     COUNT.fetch_add(1, Ordering::Release);
+    crate::keys::loader::watch::diagnostics::record(data, start, end, thread);
 }
 
 #[unsafe(no_mangle)]

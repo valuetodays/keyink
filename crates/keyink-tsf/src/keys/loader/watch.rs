@@ -20,7 +20,7 @@ unsafe extern "system" {
 }
 
 #[cfg(keyink_test_gate)]
-mod diagnostics {
+pub(in crate::keys) mod diagnostics {
     use super::Data;
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::{Arc, OnceLock, Weak};
@@ -42,6 +42,31 @@ mod diagnostics {
         if TRACK.load(Ordering::Acquire) && (1..=36).contains(&number) {
             let _ = RETIRED[number as usize - 1].set(Arc::downgrade(data));
         }
+    }
+
+    #[cfg(feature = "drop-trace")]
+    static TIMES: [OnceLock<[u64; 3]>; 7] = [const { OnceLock::new() }; 7];
+
+    #[cfg(feature = "drop-trace")]
+    pub(in crate::keys) fn record(data: &Data, start: u64, end: u64, thread: u32) {
+        // The weak references keep their allocations distinct without keeping Data alive.
+        for (slot, time) in RETIRED.iter().zip(&TIMES) {
+            if let Some(old) = slot.get() {
+                if std::ptr::eq(old.as_ptr(), data) {
+                    let _ = time.set([start, end, u64::from(thread)]);
+                    break;
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "drop-trace")]
+    #[unsafe(no_mangle)]
+    pub extern "system" fn KeyInkTestRetirement(field: u32) -> u64 {
+        TIMES
+            .get((field / 3) as usize)
+            .and_then(OnceLock::get)
+            .map_or(0, |row| row[(field % 3) as usize])
     }
 
     // One isolated DLL per trial. Zero arms the probe before activation.

@@ -48,7 +48,7 @@ impl Drop for Data {
         crate::keys::loader::forget(self);
         #[cfg(all(keyink_test_gate, feature = "drop-trace"))]
         if let Some(overlay) = self.overlay.take() {
-            trace::release(overlay);
+            trace::release(self, overlay);
         }
     }
 }

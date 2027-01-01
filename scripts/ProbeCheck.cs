@@ -928,7 +928,8 @@ public static class ProbeCheck {
     }
 
     private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish, bool keyboard = false, bool preflightOnly = false,
-        Action<long> timing = null, bool retryBusy = false, Action<long, long, long> splitKey = null) {
+        Action<long> timing = null, bool retryBusy = false, Action<long, long, long> splitKey = null,
+        Action<long, long> preflightTime = null) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
@@ -966,8 +967,10 @@ public static class ProbeCheck {
             SetFocus(ctx.Window);
             Check(ctx.Window != IntPtr.Zero && GetFocus() == ctx.Window, "hidden edit focus");
             if (preflightOnly) {
+                long start = preflightTime == null ? 0 : Clock();
                 Check(test(sink, ptr, (UIntPtr)81, IntPtr.Zero, out int consumed) == 0 &&
                     consumed == 1 && ctx.Writes == 0, "processor preflight");
+                preflightTime?.Invoke(start, Clock());
                 return;
             }
             if (keyboard || settingsCase != 0) {
@@ -1728,7 +1731,8 @@ public static class ProbeCheck {
     private delegate ulong DropProbe(uint field);
 
     private static void ProcessorReaders(string scenario, Manager[] managers, Action<int> activate,
-        Action<int> deactivate, Action<int> release, Action<string> pause, Counter busy, DropProbe probe) {
+        Action<int> deactivate, Action<int> release, Action<string> pause, Counter busy, DropProbe probe,
+        DropProbe retirement) {
         var traces = new System.Collections.Generic.List<string>();
         bool paired = busy != null;
         bool handoff = Environment.GetEnvironmentVariable("KEYINK_PAIR") == "handoff";
@@ -1739,6 +1743,28 @@ public static class ProbeCheck {
         bool shared = scenario == "shared";
         Check(late || shared || scenario == "early", "processor scenario");
         int retained = 0;
+        void Observe(string phase, int index, int mask, long start, long end) {
+            if (retirement == null) {
+                return;
+            }
+            Check(end >= start && (mask & retained) == mask, "invalid retirement interval");
+            long total = 0;
+            for (int bit = 0; bit < 7; bit++) {
+                uint field = (uint)(3 * bit);
+                long begin = (long)retirement(field);
+                long finish = (long)retirement(field + 1);
+                bool expected = (mask & (1 << bit)) != 0;
+                bool live = (retained & (1 << bit)) != 0;
+                Check((begin == 0) == (live && !expected), "retirement state");
+                if (expected) {
+                    Check(start <= begin && begin <= finish && finish <= end, "retirement bounds");
+                    Check(retirement(field + 2) == GetCurrentThreadId(), "retirement thread");
+                    total += finish - begin;
+                }
+            }
+            Check(total <= end - start, "retirement accounting");
+            traces.Add($"phase {phase} {index} {System.Diagnostics.Stopwatch.Frequency} {end - start} {mask} {total}");
+        }
         void Verify(int revision, int mask) {
             Check(revisionProbe() == (ulong)revision, "unexpected feed");
             for (int i = 1; i < revision; i++) {
@@ -1835,7 +1861,10 @@ public static class ProbeCheck {
         Point("focus");
         if (scenario != "stop") {
             for (int i = 0; i < 4; i++) {
-                Replay(managers[i], null, false, null, null, null, preflightOnly: true);
+                int mask = shared ? (i == 3 ? 8 : 0) : 1 << (3 + i);
+                Replay(managers[i], null, false, null, null, null, preflightOnly: true,
+                    preflightTime: retirement == null ? null :
+                        (start, end) => Observe("test", i, mask, start, end));
                 if (!shared || i == 3) {
                     retained &= ~(1 << (shared ? 3 : 3 + i));
                 }
@@ -1846,7 +1875,11 @@ public static class ProbeCheck {
         }
         Point("input");
         for (int i = 3; i >= 0; i--) {
+            long start = retirement == null ? 0 : Clock();
             deactivate(i);
+            if (retirement != null) {
+                Observe("inactive", i, 0, start, Clock());
+            }
             Verify(8, retained);
         }
         Point("inactive");
@@ -1862,7 +1895,15 @@ public static class ProbeCheck {
             Verify(8, retained);
         }
         for (int i = 3; i >= 0; i--) {
+            int mask = late && !handoff && i > 0 ? 1 << (i - 1) : 0;
+            if (scenario == "stop") {
+                mask |= 1 << (i + 3);
+            }
+            long start = retirement == null ? 0 : Clock();
             release(i);
+            if (retirement != null) {
+                Observe("release", i, mask, start, Clock());
+            }
             if (late && i > 0) {
                 retained &= ~(1 << (i - 1));
             }
@@ -1950,6 +1991,7 @@ public static class ProbeCheck {
                         busy = Marshal.GetDelegateForFunctionPointer<Counter>(
                             NativeLibrary.GetExport(module, "KeyInkTestBusy"));
                     }
+                    bool trace = Environment.GetEnvironmentVariable("KEYINK_DROP_TRACE") == "1";
                     ProcessorReaders(scenario, managers, i => {
                         Start(i);
                         Ready(i);
@@ -1959,8 +2001,10 @@ public static class ProbeCheck {
                     }, i => {
                         Check(Release(objects[i]) == 0, "reader release");
                         Marshal.Release(pointers[i]);
-                    }, Pause, busy, Environment.GetEnvironmentVariable("KEYINK_DROP_TRACE") == "1"
+                    }, Pause, busy, trace
                         ? Marshal.GetDelegateForFunctionPointer<DropProbe>(NativeLibrary.GetExport(module, "KeyInkTestDrop"))
+                        : null, trace
+                        ? Marshal.GetDelegateForFunctionPointer<DropProbe>(NativeLibrary.GetExport(module, "KeyInkTestRetirement"))
                         : null);
                     revisionProbe = null;
                     retiredProbe = null;
