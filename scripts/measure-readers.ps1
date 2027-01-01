@@ -35,6 +35,20 @@ if ($Variant) {
     Write-Host "PAIR $Variant $Processors $Rows $line"
     Send-Command 'go'
 }
+if ($env:KEYINK_DROP_TRACE -eq '1') {
+    $order = @('0 0', '1 0', '2 0', '3 0')
+    if ($Processors -eq 'late') {
+        $order = @('0 0', '1 0', '1 1', '2 0', '3 0')
+    }
+    foreach ($pair in $order) {
+        $line = Read-Checkpoint $children[0]
+        if ($line -cnotmatch "^drop $pair( [0-9]+){6}$") {
+            throw 'Invalid release timing or sequence'
+        }
+        Write-Host "TRACE $Variant $Processors $Rows $line"
+        Send-Command 'go'
+    }
+}
 Confirm-Response 'done'
 if (-not $children[0].WaitForExit(15000) -or $children[0].ExitCode -ne 0 -or
     $metrics.points -ne 5 -or $metrics.published -ne 8) {
