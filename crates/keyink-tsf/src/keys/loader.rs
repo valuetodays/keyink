@@ -1,5 +1,5 @@
 //! Background snapshot load and shared preference updates. No COM or HWND crosses threads.
-mod watch;
+pub(super) mod watch;
 use super::engine::{Data, Engine};
 use keyink_windows::settings::Settings;
 use sha2::{Digest, Sha256};

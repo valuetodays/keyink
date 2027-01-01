@@ -48,6 +48,23 @@ if ($env:KEYINK_DROP_TRACE -eq '1') {
         Write-Host "TRACE $Variant $Processors $Rows $line"
         Send-Command 'go'
     }
+    foreach ($stage in 'test', 'inactive', 'release') {
+        if ($stage -eq 'test' -and $Processors -eq 'stop') {
+            continue
+        }
+        $indices = 3..0
+        if ($stage -eq 'test') {
+            $indices = 0..3
+        }
+        foreach ($id in $indices) {
+            $line = Read-Checkpoint $children[0]
+            if ($line -cnotmatch "^phase $stage $id( [0-9]+){4}$") {
+                throw 'Invalid retirement stage or sequence'
+            }
+            Write-Host "RETIRE $Variant $Processors $Rows $line"
+            Send-Command 'go'
+        }
+    }
 }
 Confirm-Response 'done'
 if (-not $children[0].WaitForExit(15000) -or $children[0].ExitCode -ne 0 -or
