@@ -395,3 +395,31 @@ Windows 2022，诊断 Release，2026-12-31 UTC。[#321 正序](https://github.co
 - 另建 Windows 2022 作业 Drop trace，单作业 15 分钟。沿用 F 的双构建顺序和完整矩阵，两臂额外启用 drop-trace 和 keyink_test_gate。原 E、F 作业与所有断言保留。仅在诊断构建中，Data::drop 调用 forget 后取出第一个字段 overlay 并立即同步释放，保留字段释放顺序。用同源高精度计数器记录释放前后读数、当前线程和累计次数。区间含 Box、个人页与基础引用释放，不含 forget、空正文与行数组、Arc 控制块。无后台队列。
 - 每个独立进程的四端分别记录首次 Q，late 端 1 另记争用解除且拒写重试成功后下一串的 Q。按键前读取计数，按键后取差。每行记录场景、规模、端号、是否下一串、频率、Test、Down、释放次数、释放耗时、相对 Test 起点的偏移。时钟单位为 ticks。测试读数与输出置于被测回调外，仅在 Test 与 Down 之间多读一次时钟。
 - 预期 paired 全部为零次。handoff 仅 late 端 2、3 首键、端 1 下一串首键与 stop 端 1、2、3 首键各一次。逐次校验释放线程为当前 STA、区间完整落在 Test 内，配合 F 逐版弱引用、写入与卸载断言。未释放行耗时与偏移填零。每臂 34 行，其中 handoff 有 12 次命中。任一缺失、错序、跨线程、计数或区间错误均失败。按规模核算 Test 减去释放后的剩余时间，单列争用、冷启动和离群值，不设性能通过线。若未解释差额则继续调查。实机暂缓。
+
+### P06.05G 实测与结论
+
+[PR #121](https://github.com/valuetodays/keyink/pull/121) 基线 5cdde41b3c5b931ffe3c9ffbcc24631c9f8ec764，head a25f010011d435265d91069ee69f0be542336bf5。[PR #329](https://github.com/valuetodays/keyink/actions/runs/53083385262/job/164378127877) 受测 35c9ecec7b20aa72fb129066bc05e5da22bf15b3，28/28。[Main #330](https://github.com/valuetodays/keyink/actions/runs/53084714492/job/164382307143) push 受测 4b0a6e1ba66d52383f8096e3c8840233700df69c，第一次 27/28，[Windows 双写测试失败与复测](12-p05-user-dictionary.md#main-330-双写测试异常) 后同 SHA 最终 28/28。两轮最终 Windows 181、Ubuntu 149 次 Rust 测试（含 Release 重跑），生命周期各 84 点（248388、248264 ms），注册 17575、15092 ms。Drop trace 均首次通过。
+
+复现用 [Drop trace 作业](../../.github/workflows/toolchain.yml)，Windows 2022 诊断 Release。2027-01-01 UTC，以下仅矩阵时间。#329 handoff 十万条 early 替换重试一次，#330 paired 十万条 stop、early 各一次，均成功。
+
+| CI | 构建 | 开始 | 结束 | ms |
+|---|---|---|---|---:|
+| 329 | paired | 03:39:45 | 03:42:52 | 186634 |
+| 329 | handoff | 03:42:55 | 03:45:57 | 182435 |
+| 330 | handoff | 03:53:35 | 03:56:42 | 186971 |
+| 330 | paired | 03:56:45 | 03:59:48 | 182890 |
+
+[136 条原始计时](experiments/p06-05g-drop.csv)，每秒 1000 万 ticks。after_retry 为 1 表示晚激活端 1 争用解除、拒写重试成功后的下一串。24 次释放全部发生在预期端的同线程 Test 内，其余 112 条没有释放。下表按每个规模 12 次命中和对应 12 次对照列出最小至最大值（ms），剩余为逐行 Test 减 overlay，比例逐行计算。
+
+| 规模 | paired Test | handoff Test | overlay | 占 Test | 剩余 | handoff Down |
+|---|---|---|---|---|---|---|
+| 千 | 0.0841–0.3436 | 0.2335–0.3522 | 0.0441–0.0691 | 14.0%–24.8% | 0.1822–0.3013 | 0.6849–0.9218 |
+| 十万 | 0.0804–0.3200 | 3.5938–6.0051 | 3.4118–5.8306 | 94.6%–98.8% | 0.0576–0.2196 | 0.6281–1.9437 |
+
+- 十万条时，诊断构建的个人页同步析构解释了 F 中晚激活首键预检延迟的主要部分。发生争用时首键沿用旧版，下一串首键才析构，分别耗时 4.7242、5.8306 ms。单纯延后换版仍会将成本留在输入线程。
+- 两轮首组首端 Test + Down 分别 104.4029、111.3695 ms，均未发生个人页释放，不能按同一原因解释。#329 stop 端 1 十万条 Down 1.9437 ms 也在析构区间外。未测真实宿主或用户分布。正式构建继续保留加载槽引用，未采用 F 方案。
+- 依据 [Rust 字段析构顺序](https://doc.rust-lang.org/reference/destructors.html) 和 [Windows 高精度计数器](https://learn.microsoft.com/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter)。[探针](../../crates/keyink-tsf/src/keys/engine/data/trace.rs) 只记录数字。释放区间以外仍包括计时与探针开销。
+
+### P06.05H 建议验证
+
+仅做诊断对照，先查正式所有权策略下最近使用的旧版在再输入时是否也会同步析构。测量 late、early 和 shared 端依次预检第 8 版的 Test，逐端匹配第 4 至 7 版存活与释放，stop 保持无输入。分开记录停用和最后释放，避免把按键延迟移到退出时却漏测。先确认影响范围，再考虑有界的后台回收试验。暂不新增服务，实机待验。

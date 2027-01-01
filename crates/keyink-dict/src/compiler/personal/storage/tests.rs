@@ -104,7 +104,15 @@ fn two_writers_and_live_session() {
         let id = std::env::var("KEYINK_PERSONAL_TEST_ID").unwrap();
         fs::write(store.root.join(&id), b"ready").unwrap();
         for i in 0..10 {
-            store.edit("q", &format!("{id}{i}"), Add).unwrap();
+            let result = store.edit("q", &format!("{id}{i}"), Add);
+            if let Err(error) = &result {
+                // Bypass libtest stdout capture without forwarding text or paths.
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr().lock(),
+                    format_args!("writer step={i} error={error:?}\n"),
+                );
+            }
+            result.unwrap();
         }
         return;
     }
@@ -137,8 +145,10 @@ fn two_writers_and_live_session() {
         std::thread::sleep(Duration::from_millis(1));
     }
     drop(guard);
-    for mut child in children {
-        assert!(child.wait().unwrap().success());
+    let statuses = children.map(|mut child| child.wait());
+    for (index, status) in statuses.into_iter().enumerate() {
+        let status = status.unwrap();
+        assert!(status.success(), "writer index={index} status={status}");
     }
     let (number, next) = store.refresh(1, &base, &[]).unwrap().unwrap();
     assert_eq!(number, 21);
