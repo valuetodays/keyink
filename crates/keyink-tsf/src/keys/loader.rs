@@ -14,6 +14,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 type Loaded = (Arc<Data>, Settings, Option<Arc<watch::Feed>>);
+#[cfg(all(keyink_test_gate, feature = "handoff"))]
+type Trial = (Mutex<Option<Arc<Data>>>, Settings, Option<Arc<watch::Feed>>);
+#[cfg(all(keyink_test_gate, feature = "handoff"))]
+pub(super) type Slot = Arc<OnceLock<Option<Trial>>>;
+#[cfg(not(all(keyink_test_gate, feature = "handoff")))]
 pub(super) type Slot = Arc<OnceLock<Option<Loaded>>>;
 type Handle = *mut c_void;
 type Callback = unsafe extern "system" fn(Handle, Handle);
@@ -75,6 +80,8 @@ unsafe extern "system" fn load(instance: Handle, arg: Handle) {
             return;
         };
         let (loaded, watch) = watch::connect(data);
+        #[cfg(all(keyink_test_gate, feature = "handoff"))]
+        let loaded = (Mutex::new(Some(loaded.0)), loaded.1, loaded.2);
         if job.output.set(Some(loaded)).is_ok() {
             READY.fetch_add(1, Ordering::Release);
         }

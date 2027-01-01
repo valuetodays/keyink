@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split, [switch]$Resources, [switch]$Sample, [switch]$Extended, [ValidateSet('A','B','C','D')][string]$Factor, [ValidateSet('shared','early','late','stop')][string]$Processors)
+param([Parameter(Mandatory)][string]$Dll, [int]$Workers, [int]$Rows, [switch]$Split, [switch]$Resources, [switch]$Sample, [switch]$Extended, [ValidateSet('A','B','C','D')][string]$Factor, [ValidateSet('shared','early','late','stop')][string]$Processors, [string]$Variant)
 $ErrorActionPreference = 'Stop'
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $hz = [Diagnostics.Stopwatch]::Frequency
@@ -39,6 +39,7 @@ function Start-TrialHost {
     $info.Environment['KEYINK_STREAM_SPLIT'] = [string][int]$Split.IsPresent
     $info.Environment['KEYINK_RESOURCE'] = [string][int]$Resources.IsPresent
     $info.Environment['KEYINK_FACTOR'] = [string][int][bool]$Factor
+    $info.Environment['KEYINK_PAIR'] = [string]$Variant
     $info.Environment['KEYINK_PROCESSORS'] = [string]$Processors
     $child = @'
 $ErrorActionPreference = 'Stop'

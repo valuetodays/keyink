@@ -20,3 +20,8 @@ keyink-windows = { path = "../keyink-windows" }
 keyink-core = { path = "../keyink-core" }
 keyink-dict = { path = "../keyink-dict" }
 keyink-render = { path = "../keyink-render" }
+
+
+[features]
+paired = []
+handoff = ["paired"]

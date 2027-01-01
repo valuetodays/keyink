@@ -927,7 +927,8 @@ public static class ProbeCheck {
         }
     }
 
-    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish, bool keyboard = false, bool preflightOnly = false) {
+    private static void Replay(Manager manager, byte[] snapshot, bool extended, Action restart, string automatic, Action publish, bool keyboard = false, bool preflightOnly = false,
+        Action<long> timing = null, bool retryBusy = false) {
         var ctx = new Context();
         var ptr = Marshal.GetComInterfaceForObject(ctx, typeof(ContextApi));
         var sink = manager.Current;
@@ -936,7 +937,7 @@ public static class ProbeCheck {
         var previous = GetFocus();
         IntPtr parent = IntPtr.Zero;
         void Press(uint vk) {
-            long start = recording == null ? 0 : Clock();
+            long start = recording == null && timing == null ? 0 : Clock();
             Check(test(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int predicted) == 0 && predicted == 1, "test key");
             long middle = recording == null ? 0 : Clock();
             Check(down(sink, ptr, (UIntPtr)vk, IntPtr.Zero, out int eaten) == 0 && eaten == 1, "down key");
@@ -945,6 +946,7 @@ public static class ProbeCheck {
                 recording[position++] = middle - start;
                 recording[position++] = end - middle;
             }
+            timing?.Invoke(Clock() - start);
         }
         try {
             manager.Top = ctx;
@@ -1013,9 +1015,17 @@ public static class ProbeCheck {
                         Press(key);
                     }
                     Panel(ctx, true);
+                    if (retryBusy) {
+                        Check(ctx.Writes == 0, "pending composition");
+                        ctx.Reject = true;
+                        Press(32);
+                        Check(ctx.Writes == 1 && ctx.Written == "", "busy refusal");
+                        Panel(ctx, true);
+                        ctx.Reject = false;
+                    }
                     Press(32);
                     var actual = new System.Text.StringBuilder(32);
-                    Check(ctx.Writes == 1 && GetWindowTextW(ctx.Window, actual, 32) == automatic.Length
+                    Check(ctx.Writes == (retryBusy ? 2 : 1) && GetWindowTextW(ctx.Window, actual, 32) == automatic.Length
                         && actual.ToString() == automatic, "automatic readback");
                 }
                 Panel(ctx, false);
@@ -1708,7 +1718,12 @@ public static class ProbeCheck {
     }
 
     private static void ProcessorReaders(string scenario, Manager[] managers, Action<int> activate,
-        Action<int> deactivate, Action<int> release, Action<string> pause) {
+        Action<int> deactivate, Action<int> release, Action<string> pause, Counter busy) {
+        bool paired = busy != null;
+        bool handoff = Environment.GetEnvironmentVariable("KEYINK_PAIR") == "handoff";
+        var first = new long[4];
+        var warm = new long[500];
+        int count = 0;
         bool late = scenario == "late" || scenario == "stop";
         bool shared = scenario == "shared";
         Check(late || shared || scenario == "early", "processor scenario");
@@ -1745,7 +1760,27 @@ public static class ProbeCheck {
             }
             for (int i = 0; i < 4; i++) {
                 if (version == (shared ? 4 : 4 + i)) {
-                    Replay(managers[i], null, false, null, "词" + version, null);
+                    if (paired) {
+                        int keys = 0;
+                        void Sample(long ticks) {
+                            if (keys++ == 0) {
+                                first[i] = ticks;
+                            }
+                        }
+                        if (scenario == "late" && i == 1) {
+                            Check(busy() == (handoff ? 1u : 0u), "wrong diagnostic build");
+                            Replay(managers[i], null, false, null, "词1", null, timing: Sample, retryBusy: true);
+                            Check(keys == 6, "busy sequence");
+                        }
+                        Replay(managers[i], null, false, null, "词" + version, null, timing: Sample);
+                        Check(keys == (scenario == "late" && i == 1 ? 11 : 5), "first timing");
+                        if (handoff && late && i > 0) {
+                            retained &= ~(1 << (i - 1));
+                            Verify(version, retained);
+                        }
+                    } else {
+                        Replay(managers[i], null, false, null, "词" + version, null);
+                    }
                     retained |= 1 << (version - 1);
                 }
             }
@@ -1777,6 +1812,17 @@ public static class ProbeCheck {
             Verify(8, retained);
         }
         Point("inactive");
+        if (paired && scenario != "stop") {
+            activate(0);
+            Replay(managers[0], null, false, null, "词8", null);
+            for (int round = 0; round < 100; round++) {
+                Replay(managers[0], null, false, null, "词8", null, timing: ticks => warm[count++] = ticks);
+            }
+            Check(count == warm.Length, "warm timing");
+            Array.Sort(warm);
+            deactivate(0);
+            Verify(8, retained);
+        }
         for (int i = 3; i >= 0; i--) {
             release(i);
             if (late && i > 0) {
@@ -1789,6 +1835,10 @@ public static class ProbeCheck {
         }
         Check(retained == 0, "remaining processor reader");
         Point("released");
+        if (paired) {
+            pause($"ticks {System.Diagnostics.Stopwatch.Frequency} {string.Join(" ", first)} " +
+                $"{count} {warm[249]} {warm[474]} {warm[494]} {warm[499]}");
+        }
     }
 
     public static void RunStream(string path) {
@@ -1854,6 +1904,11 @@ public static class ProbeCheck {
                 publish();
                 var scenario = Environment.GetEnvironmentVariable("KEYINK_PROCESSORS");
                 if (!string.IsNullOrEmpty(scenario)) {
+                    Counter busy = null;
+                    if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KEYINK_PAIR"))) {
+                        busy = Marshal.GetDelegateForFunctionPointer<Counter>(
+                            NativeLibrary.GetExport(module, "KeyInkTestBusy"));
+                    }
                     ProcessorReaders(scenario, managers, i => {
                         Start(i);
                         Ready(i);
@@ -1863,7 +1918,7 @@ public static class ProbeCheck {
                     }, i => {
                         Check(Release(objects[i]) == 0, "reader release");
                         Marshal.Release(pointers[i]);
-                    }, Pause);
+                    }, Pause, busy);
                     revisionProbe = null;
                     retiredProbe = null;
                     Check(unload() == 0, "reader cleanup");
