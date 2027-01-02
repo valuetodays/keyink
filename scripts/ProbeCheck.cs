@@ -1732,7 +1732,8 @@ public static class ProbeCheck {
 
     private static void ProcessorReaders(string scenario, Manager[] managers, Action<int> activate,
         Action<int> deactivate, Action<int> release, Action<string> pause, Counter busy, DropProbe probe,
-        DropProbe retirement) {
+        DropProbe retirement, DropProbe reclaim) {
+        ulong completed = 0;
         var traces = new System.Collections.Generic.List<string>();
         bool paired = busy != null;
         bool handoff = Environment.GetEnvironmentVariable("KEYINK_PAIR") == "handoff";
@@ -1749,6 +1750,15 @@ public static class ProbeCheck {
             }
             Check(end >= start && (mask & retained) == mask, "invalid retirement interval");
             long total = 0;
+            bool deferred = reclaim != null && phase == "test" && mask != 0;
+            ulong wait = 0;
+            if (deferred) {
+                completed++;
+                // The Test timestamp was captured before this harness-only rendezvous.
+                Check(System.Threading.SpinWait.SpinUntil(() => reclaim(0) == completed, 15000),
+                    "missing background release");
+                wait = reclaim(1);
+            }
             for (int bit = 0; bit < 7; bit++) {
                 uint field = (uint)(3 * bit);
                 long begin = (long)retirement(field);
@@ -1757,13 +1767,27 @@ public static class ProbeCheck {
                 bool live = (retained & (1 << bit)) != 0;
                 Check((begin == 0) == (live && !expected), "retirement state");
                 if (expected) {
-                    Check(start <= begin && begin <= finish && finish <= end, "retirement bounds");
-                    Check(retirement(field + 2) == GetCurrentThreadId(), "retirement thread");
+                    if (deferred) {
+                        Check(start <= begin && begin <= finish && finish <= Clock(), "worker bounds");
+                        Check(retirement(field + 2) != GetCurrentThreadId() &&
+                            retirement(field + 2) == reclaim(2), "watcher thread");
+                    } else {
+                        Check(start <= begin && begin <= finish && finish <= end, "retirement bounds");
+                        Check(retirement(field + 2) == GetCurrentThreadId(), "retirement thread");
+                    }
                     total += finish - begin;
                 }
             }
-            Check(total <= end - start, "retirement accounting");
-            traces.Add($"phase {phase} {index} {System.Diagnostics.Stopwatch.Frequency} {end - start} {mask} {total}");
+            if (!deferred) {
+                Check(total <= end - start, "retirement accounting");
+            }
+            string extra = "";
+            if (reclaim != null) {
+                ulong peak = reclaim(3);
+                Check(reclaim(0) == completed && peak == (completed == 0 ? 0UL : 1UL), "slot accounting");
+                extra = $" {wait} {peak}";
+            }
+            traces.Add($"phase {phase} {index} {System.Diagnostics.Stopwatch.Frequency} {end - start} {mask} {total}" + extra);
         }
         void Verify(int revision, int mask) {
             Check(revisionProbe() == (ulong)revision, "unexpected feed");
@@ -2005,6 +2029,8 @@ public static class ProbeCheck {
                         ? Marshal.GetDelegateForFunctionPointer<DropProbe>(NativeLibrary.GetExport(module, "KeyInkTestDrop"))
                         : null, trace
                         ? Marshal.GetDelegateForFunctionPointer<DropProbe>(NativeLibrary.GetExport(module, "KeyInkTestRetirement"))
+                        : null, Environment.GetEnvironmentVariable("KEYINK_RECLAIM") == "reclaim"
+                        ? Marshal.GetDelegateForFunctionPointer<DropProbe>(NativeLibrary.GetExport(module, "KeyInkTestReclaim"))
                         : null);
                     revisionProbe = null;
                     retiredProbe = null;

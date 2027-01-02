@@ -125,7 +125,21 @@ impl Engine {
             ENGLISH.store(english, Ordering::Relaxed);
         }
         self.driver = driver;
-        self.data = data;
+        #[cfg(not(all(keyink_test_gate, feature = "reclaim")))]
+        {
+            self.data = data;
+        }
+        #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+        {
+            let old = std::mem::replace(&mut self.data, data);
+            if Arc::strong_count(&old) == 1 {
+                if let Some(Some((_, _, Some(feed)))) =
+                    keys.automatic.get().and_then(|slot| slot.get())
+                {
+                    feed.retire(old);
+                }
+            }
+        }
         self.settings = next;
         self.marks = marks;
     }

@@ -58,7 +58,11 @@ if ($env:KEYINK_DROP_TRACE -eq '1') {
         }
         foreach ($id in $indices) {
             $line = Read-Checkpoint $children[0]
-            if ($line -cnotmatch "^phase $stage $id( [0-9]+){4}$") {
+            $fields = 4
+            if ($env:KEYINK_RECLAIM -eq 'reclaim') {
+                $fields = 6
+            }
+            if ($line -cnotmatch "^phase $stage $id( [0-9]+){$fields}$") {
                 throw 'Invalid retirement stage or sequence'
             }
             Write-Host "RETIRE $Variant $Processors $Rows $line"

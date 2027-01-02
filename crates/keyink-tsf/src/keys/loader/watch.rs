@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{Arc, Mutex, Weak};
 
+#[cfg(all(keyink_test_gate, feature = "reclaim"))]
+mod reclaim;
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CreateEventW(attr: Handle, manual: i32, set: i32, name: *const u16) -> Handle;
@@ -139,9 +142,18 @@ pub(in crate::keys) struct Feed {
     base: Arc<Data>,
     value: Arc<Mutex<Live>>,
     stop: Arc<OwnedHandle>,
+    #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+    queue: Option<Arc<reclaim::Queue>>,
 }
 
 impl Feed {
+    #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+    pub(in crate::keys) fn retire(&self, data: Arc<Data>) {
+        if let Some(queue) = &self.queue {
+            queue.submit(data);
+        }
+    }
+
     pub(in crate::keys) fn current(&self) -> Option<(Settings, Arc<Data>)> {
         // Simulate a publisher holding the value for one nonblocking read.
         #[cfg(all(keyink_test_gate, feature = "paired"))]
@@ -165,6 +177,8 @@ pub(super) struct Watch {
     base: Arc<Data>,
     value: Arc<Mutex<Live>>,
     stop: Arc<OwnedHandle>,
+    #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+    queue: Option<Arc<reclaim::Queue>>,
     notification: Option<Notification>,
 }
 
@@ -201,7 +215,11 @@ pub(super) fn connect(base: Arc<Data>) -> (Loaded, Option<Watch>) {
         data: data.clone(),
         number,
     }));
+    #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+    let queue = reclaim::Queue::open();
     let feed = Arc::new(Feed {
+        #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+        queue: queue.clone(),
         path: path.clone(),
         base: base.clone(),
         value: value.clone(),
@@ -209,6 +227,8 @@ pub(super) fn connect(base: Arc<Data>) -> (Loaded, Option<Watch>) {
     });
     *shared = Arc::downgrade(&feed);
     let watch = Watch {
+        #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+        queue,
         path,
         base,
         value,
@@ -216,6 +236,15 @@ pub(super) fn connect(base: Arc<Data>) -> (Loaded, Option<Watch>) {
         notification,
     };
     ((data, initial, Some(feed)), Some(watch))
+}
+
+#[cfg(all(keyink_test_gate, feature = "reclaim"))]
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Some(queue) = &self.queue {
+            queue.drain(true);
+        }
+    }
 }
 
 impl Watch {
@@ -269,8 +298,21 @@ impl Watch {
             // SAFETY: only this worker owns the change notification. Stop has priority.
             unsafe {
                 if let Some(change) = &self.notification {
-                    let handles = [stop, change.0];
-                    match WaitForMultipleObjects(2, handles.as_ptr(), 0, 30000) {
+                    #[cfg(not(all(keyink_test_gate, feature = "reclaim")))]
+                    let result = WaitForMultipleObjects(2, [stop, change.0].as_ptr(), 0, 30000);
+                    #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+                    let result = if let Some(queue) = &self.queue {
+                        let handles = [stop, change.0, queue.handle()];
+                        let result = WaitForMultipleObjects(3, handles.as_ptr(), 0, 30000);
+                        if result == 2 {
+                            queue.drain(false);
+                            continue;
+                        }
+                        result
+                    } else {
+                        WaitForMultipleObjects(2, [stop, change.0].as_ptr(), 0, 30000)
+                    };
+                    match result {
                         1 => {
                             if FindNextChangeNotification(change.0) == 0 {
                                 self.notification = None;
@@ -285,6 +327,21 @@ impl Watch {
                     }
                 } else {
                     // An unconfigured user may not have a KeyInk directory yet.
+                    #[cfg(all(keyink_test_gate, feature = "reclaim"))]
+                    if let Some(queue) = &self.queue {
+                        let handles = [stop, queue.handle()];
+                        match WaitForMultipleObjects(2, handles.as_ptr(), 0, 1000) {
+                            1 => {
+                                queue.drain(false);
+                                continue;
+                            }
+                            258 => {}
+                            _ => return,
+                        }
+                    } else if WaitForSingleObject(stop, 1000) != 258 {
+                        return;
+                    }
+                    #[cfg(not(all(keyink_test_gate, feature = "reclaim")))]
                     if WaitForSingleObject(stop, 1000) != 258 {
                         return;
                     }
