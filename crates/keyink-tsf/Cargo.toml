@@ -26,3 +26,4 @@ keyink-render = { path = "../keyink-render" }
 paired = []
 handoff = ["paired"]
 drop-trace = ["paired"]
+reclaim = ["drop-trace"]

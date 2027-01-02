@@ -136,6 +136,42 @@ jobs:
         shell: pwsh
         run: ./scripts/test-host-factors.ps1 -Workers ${{ matrix.hosts }}
 
+  reclaim:
+    name: Reclaim (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Compare synchronous and single-slot retirement
+        shell: pwsh
+        env:
+          KEYINK_DROP_TRACE: '1'
+          RUSTFLAGS: --cfg keyink_test_gate
+        run: |
+          cargo test --locked --release -p keyink-tsf --features reclaim
+          if ($LASTEXITCODE -ne 0) {
+              throw 'Reclamation tests failed'
+          }
+          $order = @('drop-trace', 'reclaim')
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+              [array]::Reverse($order)
+          }
+          foreach ($mode in $order) {
+              cargo clippy --locked --release -p keyink-tsf --features $mode -- -D warnings
+              if ($LASTEXITCODE -ne 0) {
+                  throw 'Diagnostic lint failed'
+              }
+              cargo build --locked --release -p keyink-tsf --features $mode
+              if ($LASTEXITCODE -ne 0) {
+                  throw 'Diagnostic build failed'
+              }
+              $env:KEYINK_RECLAIM = $mode
+              Write-Host "RECLAIM mode=$mode"
+              ./scripts/test-processor-readers.ps1 -Variant paired
+          }
+
   drop-trace:
     name: Drop trace (windows-2022)
     runs-on: windows-2022
